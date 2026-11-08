@@ -145,4 +145,3 @@ class TestExtractGuardrailCandidates:
 
     def test_guardrail_empty_ignored(self) -> None:
         assert extract_guardrail_candidates([{"guardrail_name": "", "firings": 1}]) == []
-

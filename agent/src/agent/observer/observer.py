@@ -1,7 +1,7 @@
 """Observer: turns observations (security_logs views) into asset proposals.
 
 ClickHouse user rights do not allow the agent to write into ``assets``
-(only ``vector``/``otel`` write there), so the Observer creates
+(only ``vector`` and the dedicated asset promoter write there), so the Observer creates
 ``asset_proposals`` (action='create') through ``agent_writer``.
 
 Sources are the derived views over ``litellm.spend_logs``

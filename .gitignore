@@ -1,6 +1,9 @@
 # Secret
 .env
 
+# Local non-secret mapping for the remote laboratory
+.env.lab
+
 # Python
 __pycache__/
 *.pyc
@@ -35,3 +38,5 @@ Thumbs.db
 *.swo
 *~
 *.log
+# NiceGUI runtime storage (local UI sessions)
+.nicegui/

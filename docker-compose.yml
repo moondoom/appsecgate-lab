@@ -7,6 +7,7 @@ volumes:
   grafana-data:
   prometheus-data:
   postgres-data:
+  n8n-data:
 
 services:
   litellm:
@@ -24,11 +25,6 @@ services:
       CLICKHOUSE_URL: http://default:${CLICKHOUSE_DEFAULT_PASS}@clickhouse:8123
       CLICKHOUSE_DATABASE: litellm
       CLICKHOUSE_FLUSH_INTERVAL_SECONDS: 2.0
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTEL_EXPORTER_OTLP_INSECURE: "true"
-      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
-      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "span_only"
-      LITELLM_OTEL_V2: "true"
       PROMETHEUS_METRICS_PORT: "4001"
       # --- Внутренняя БД прокси (Postgres): virtual keys, teams, budgets, Admin UI ---
       DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASS}@postgres:5432/litellm
@@ -50,7 +46,6 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       clickhouse: { condition: service_healthy }
-      otel-collector: { condition: service_started }
 
   postgres:
     image: postgres:16-alpine
@@ -70,30 +65,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-
-  jaeger:
-    image: jaegertracing/all-in-one:latest
-    container_name: jaeger
-    restart: unless-stopped
-    ports: ["16686:16686"]
-    environment:
-      COLLECTOR_OTLP_ENABLED: "true"
-    networks: [llm-net]
-
-  otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
-    container_name: otel-collector
-    restart: unless-stopped
-    ports:
-      - "4317:4317"
-      - "4318:4318"
-    volumes:
-      - ./otel/config.yaml:/etc/otelcol/config.yaml:ro
-    command: ["--config", "/etc/otelcol/config.yaml"]
-    networks: [llm-net]
-    depends_on:
-      - jaeger
-      - clickhouse
 
   presidio-analyzer:
     image: mcr.microsoft.com/presidio-analyzer:latest
@@ -223,6 +194,30 @@ services:
     networks: [llm-net]
     depends_on:
       - clickhouse
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: n8n
+    restart: unless-stopped
+    profiles: [automation]
+    ports: ["127.0.0.1:5678:5678"]
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_HOST: n8n
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      N8N_LISTEN_ADDRESS: 0.0.0.0
+      N8N_SECURE_COOKIE: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      GENERIC_TIMEZONE: UTC
+      LITELLM_BASE_URL: http://litellm:4000/v1
+    volumes:
+      - n8n-data:/home/node/.n8n
+    networks: [llm-net]
+    depends_on:
+      - litellm
 
   agent-observer:
     build: ./agent

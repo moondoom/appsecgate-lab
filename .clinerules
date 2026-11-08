@@ -21,11 +21,26 @@ Briefly:
 
 No local scanners. MCP only.
 
+## Remote infrastructure and local agent
+
+- Never start local Compose infrastructure or the local smoke test.
+- The deployed stand is `appsecgate-lab` in `~/appsecgate-lab` on the remote
+  SSH host; local parameters are documented in `docs/local-debugging.md`.
+- Local agent execution is allowed only with remote infrastructure endpoints.
+  Stop and confirm the remote `agent-observer` is stopped first; its stop or
+  restart requires explicit approval. Never run local and remote agents together.
+- Normal agent writes through existing `agent_*` accounts are allowed. Every
+  other remote mutation requires explicit approval immediately before execution.
+- Never modify irrecoverable/source data. `litellm.spend_logs` is SELECT-only.
+  Views and materialized views may be changed with approval only when recoverable;
+  their source tables and irrecoverable destination data remain protected.
+- Keep real IP addresses, SSH users, and credentials out of tracked files.
+
 ## Working with the project
 
 - All Python commands via `uv run` from `agent/`
 - `make check` — lint + typecheck + test before committing
-- `make up` / `make down` — docker compose
+- `make up` / `make down` — forbidden locally; remote lifecycle changes need approval
 - Tests are mandatory for normalize, the MCP parser and the Validator
 - Commits — Conventional Commits
 

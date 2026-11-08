@@ -51,14 +51,6 @@ ALTER USER IF EXISTS vector IDENTIFIED BY '${VECTOR_PASS}';
 GRANT INSERT ON security_logs.audit_events TO vector;
 GRANT INSERT ON security_logs.assets TO vector;
 
--- otel — приём трейсов
-CREATE USER IF NOT EXISTS otel IDENTIFIED BY '${OTEL_PASS}';
-ALTER USER IF EXISTS otel IDENTIFIED BY '${OTEL_PASS}';
-GRANT INSERT ON security_logs.agent_tool_calls TO otel;
-GRANT INSERT ON security_logs.assets TO otel;
-GRANT INSERT ON security_logs.mcp_tools TO otel;
-GRANT INSERT ON security_logs.asset_tool_bindings TO otel;
-
 -- grafana — визуализация
 CREATE USER IF NOT EXISTS grafana IDENTIFIED BY '${GRAFANA_CH_PASS}';
 ALTER USER IF EXISTS grafana IDENTIFIED BY '${GRAFANA_CH_PASS}';

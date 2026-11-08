@@ -1,7 +1,8 @@
 """Asset auto-promoter: moves ``asset_proposals`` into ``assets``.
 
 ClickHouse rights do not let the agent write into ``assets`` directly
-(only ``vector``/``otel`` write there) — the Observer creates ``asset_proposals``,
+(only ``vector`` and the dedicated asset promoter write there), so the Observer
+creates ``asset_proposals``,
 and this module moves them into the inventory through a dedicated narrow user
 ``agent_asset_promoter`` (INSERT only on ``assets``).
 

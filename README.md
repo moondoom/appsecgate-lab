@@ -26,27 +26,26 @@
 
 **One-liner:**
 
-> Sandboxed LLM-stack lab (LiteLLM + OpenTelemetry + ClickHouse + observer agent)
+> Sandboxed LLM-stack lab (LiteLLM + ClickHouse + observer agent)
 > built as a test bed for the AppSecGate MCP project.
 
 **Short:**
 
 > A lab environment for practicing autonomous LLM-stack auditing: LiteLLM traffic is
-> captured via OpenTelemetry into ClickHouse, and a Python observer agent normalizes
-> events, correlates anomalies and drafts SQL detection rules.
+> captured in ClickHouse, and a Python observer agent normalizes events,
+> correlates anomalies and drafts SQL detection rules.
 
 **Medium:**
 
-> Spin up a 13-service `docker compose` stack (LiteLLM, OTel Collector, Jaeger,
-> ClickHouse, Prometheus, Grafana, Presidio, Vector) plus a Python agent that watches
-> the event stream, detects anomalies and proposes rules for review. Everything here is
-> an experiment — use at your own risk!
+> Spin up an 11-service `docker compose` stack (LiteLLM, ClickHouse, Prometheus,
+> Grafana, Presidio, Vector) plus a Python agent that watches the event stream,
+> detects anomalies and proposes rules for review. Everything here is an
+> experiment — use at your own risk!
 
 **Long:**
 
 > AppSecGate Lab is an autonomous-audit sandbox for LLM stacks. LiteLLM acts as the
-> traffic source (an LLM-model proxy wrapped in OpenTelemetry); traces, metrics and
-> spend logs land in ClickHouse. A Python agent runs a closed loop —
+> traffic source; spend logs land in ClickHouse. A Python agent runs a closed loop —
 > **normalize → correlate → propose** — turning raw events into `security_logs` views,
 > running static SQL correlation rules against them, and producing rule/asset proposals
 > for a human (or the parent MCP project) to review. Prometheus/Grafana expose stand
@@ -59,28 +58,27 @@
 **For GitHub About / repo description:**
 
 ```
-Test lab for AppSecGate MCP: LLM stack (LiteLLM + OTel + ClickHouse + observer agent)
+Test lab for AppSecGate MCP: LLM stack (LiteLLM + ClickHouse + observer agent)
 for practicing autonomous auditing. Not production — use at your own risk!
 ```
 
-**Suggested topics:** `appsec`, `llm-security`, `litellm`, `opentelemetry`, `clickhouse`,
+**Suggested topics:** `appsec`, `llm-security`, `litellm`, `clickhouse`,
 `grafana`, `prometheus`, `presidio`, `lab`, `testbed`, `mcp`, `autonomous-agent`
 
 ---
 
 ## What it is
 
-A 13-service `docker compose` stack plus a Python agent (`agent/`):
+An 11-service `docker compose` stack plus a Python agent (`agent/`):
 
-- **LiteLLM** — LLM-model proxy, the traffic source (wrapped in OpenTelemetry).
+- **LiteLLM** — LLM-model proxy and traffic source.
 - **Postgres** — LiteLLM's internal database: virtual keys, teams, budgets and Admin UI CRUD.
-- **OpenTelemetry Collector** — receives traces/metrics, exports to Jaeger and ClickHouse.
-- **Jaeger** — trace visualization for debugging.
-- **ClickHouse** — storage for logs, traces and correlation results.
+- **ClickHouse** — storage for logs and correlation results.
 - **Observer agent** — event normalization, correlation, rule engine.
 - **Prometheus + Grafana + node-exporter + cAdvisor + GPU-exporter** — stand metrics.
 - **Presidio** — PII filtering before incident context is persisted.
 - **Vector** *(profile `audit`)* — auditd log parsing.
+- **n8n** *(profile `automation`)* — optional scheduled LLM workflows and workload generation.
 
 ## Quick start
 
@@ -99,14 +97,13 @@ Default ports:
 | Service | Port |
 | :--- | :--- |
 | LiteLLM | `4000` |
-| Jaeger UI | `16686` |
-| OTel Collector | `4317`/`4318` |
 | ClickHouse HTTP | `8123` |
 | Prometheus | `9090` |
 | Grafana | `3000` |
 | Presidio | `5002` |
 | node-exporter / cAdvisor / GPU | `9100` / `8080` / `9835` |
 | agent-observer metrics | `9101` |
+| n8n *(optional, loopback only)* | `5678` |
 
 > The `postgres` service (LiteLLM internal DB — virtual keys, teams, budgets,
 > Admin UI CRUD) stays inside `llm-net` and is not exposed to the host.
@@ -116,6 +113,7 @@ Default ports:
 | Command | What it does |
 | :--- | :--- |
 | `make up` / `down` / `ps` / `logs` | compose lifecycle |
+| `make up-automation` | start optional n8n with its `automation` profile |
 | `make ch-init` / `ch-shell` | ClickHouse: init scripts, client |
 | `make load-rules` | load static rules into `alert_rules` |
 | `make observe` / `correlate` / `propose` | single-run agent modules |
@@ -125,6 +123,40 @@ Default ports:
 | `make smoke` | end-to-end stack check |
 | `make check` | ruff + mypy + pytest before commit |
 
+## Optional n8n automation
+
+Set an independent random `N8N_ENCRYPTION_KEY` in `.env`, then start only the
+optional service with `make up-automation`. n8n uses its own SQLite database in
+the `n8n-data` volume and is not started by the default `make up`.
+
+The editor listens on the lab host loopback interface (`127.0.0.1:5678`). For
+remote access, use an SSH tunnel instead of exposing it publicly:
+
+```bash
+ssh -L 5678:127.0.0.1:5678 appsecgate-lab
+```
+
+Create the owner account on first login. Configure a dedicated LiteLLM virtual
+key in an n8n credential and use `http://litellm:4000/v1` inside workflows; do
+not connect workflows directly to Ollama. `N8N_BLOCK_ENV_ACCESS_IN_NODE=true`
+prevents workflows from reading container secrets through expressions.
+ClickHouse execution-event ingestion is a separate step and is not enabled by
+merely starting n8n.
+
+## Remote debugging
+
+This checkout uses the deployed `appsecgate-lab` infrastructure. Do not start
+local Compose services or the local smoke test. The agent may run and be
+debugged locally only against remote infrastructure, after the remote
+`agent-observer` has been stopped with explicit approval and confirmed stopped.
+Never run local and remote agents concurrently.
+
+`litellm.spend_logs` and other irrecoverable source data are read-only.
+Recoverable views and materialized views may be changed with explicit approval;
+other remote mutations also require approval. See
+[Remote lab debugging](docs/local-debugging.md) for endpoints, the manually
+managed `.env.lab` mapping, local-agent setup, and a read-only SSH example.
+
 ## Layout
 
 ```
@@ -133,10 +165,10 @@ Default ports:
 │   ├── src/agent/          # cli, config, db, metrics, observer/normalize
 │   └── tests/              # pytest (normalization and more)
 ├── clickhouse/init/        # 8 SQL scripts: DBs, users, tables, functions, rules, derived views
-├── litellm/ otel/ prometheus/ vector/ grafana/   # service configs
+├── litellm/ prometheus/ vector/ grafana/  # service configs
 ├── rules/static/           # 10 static SQL correlation rules
-├── docs/                   # decisions.md, MCP skill
-└── docker-compose.yml      # 13 services
+├── docs/                   # decisions, MCP skill, remote debugging
+└── docker-compose.yml      # 11 services
 ```
 
 ## Dashboards (Grafana)
