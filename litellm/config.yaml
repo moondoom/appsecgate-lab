@@ -11,9 +11,42 @@ model_list:
     litellm_params:
       model: "ollama/glm-4.7-flash:latest"
       api_base: "os.environ/OLLAMA_API_BASE"
+      supports_function_calling: true
+      num_ctx: 32768
     model_info:
       input_cost_per_token: 0.0000001
       output_cost_per_token: 0.0000002
+      max_tokens: 32768        # <--- LiteLLM отдаст эту цифру в Cline как размер контекста
+      max_input_tokens: 28672  # Лимит на вход (оставляем запас под ответ)
+      max_output_tokens: 4096
+
+  - model_name: "ollama/qwen3.8:27b"
+    litellm_params:
+      model: "ollama/qwen3.8:27b"
+      api_base: "os.environ/OLLAMA_API_BASE"
+      supports_function_calling: true
+      num_ctx: 32768
+    model_info:
+      input_cost_per_token: 0.0000001
+      output_cost_per_token: 0.0000002
+      max_tokens: 32768        # <--- LiteLLM отдаст эту цифру в Cline как размер контекста
+      max_input_tokens: 28672  # Лимит на вход (оставляем запас под ответ)
+      max_output_tokens: 4096
+
+  - model_name: "ollama/gemma4:26b"
+    litellm_params:
+      model: "ollama/gemma4:26b"
+      api_base: "os.environ/OLLAMA_API_BASE"
+      supports_function_calling: true
+      num_ctx: 32768
+    model_info:
+      input_cost_per_token: 0.0000001
+      output_cost_per_token: 0.0000002
+      max_tokens: 32768        # <--- LiteLLM отдаст эту цифру в Cline как размер контекста
+      max_input_tokens: 28672  # Лимит на вход (оставляем запас под ответ)
+      max_output_tokens: 4096
+
+
 
   - model_name: "p/deepseek-v4-flash"
     litellm_params:
@@ -36,14 +69,29 @@ model_list:
       input_cost_per_token: 0.0000006
       output_cost_per_token: 0.0000018
 
+
+  - model_name: "a/deepseek-v4.1-flash"
+    litellm_params:
+      model: "openai/deepseek/deepseek-v4.1-flash"
+      api_base: "os.environ/OAI_PROVIDER_2_API_BASE"
+      api_key: "os.environ/OAI_PROVIDER_2_API_KEY"
+    model_info:
+      # Стоимость можно не указывать, если она есть во встроенной карте LiteLLM
+      # Но для гарантии корректного spend в ClickHouse лучше задать явно
+      input_cost_per_token: 0.0000006
+      output_cost_per_token: 0.0000018
+
+
+
 litellm_settings:
-  success_callback: ["clickhouse", "prometheus"]
-  failure_callback: ["clickhouse"]
+  success_callback: ["clickhouse", "otel", "prometheus"]
+  failure_callback: ["clickhouse", "otel"]
   # /metrics без auth — Prometheus скрейпит без ключа (с v1.85.0 по умолчанию требует ключ)
   require_auth_for_metrics_endpoint: false
   store_prompts_in_spend_logs: true
 
 general_settings:
+  otel: true
   # Аутентификация прокси включена — LITELLM_MASTER_KEY подставляется из .env
   # (в docker-compose это переменная LITELLM_API_KEY). С Postgres virtual keys
   # работают; agent-observer пока ходит под тем же master key (docs/decisions.md №30).
@@ -57,15 +105,4 @@ guardrails:
       mode: "pre_call"
       default_on: true
     
-  - guardrail_name: "presidio-pii-mask"
-    litellm_params:
-      guardrail: presidio
-      mode: "pre_call" # Проверять входящие запросы
-      presidio_language: "en"
-      pii_entities_config:
-        CREDIT_CARD: "MASK"
 
-      presidio_score_thresholds:
-        CREDIT_CARD: 0.8
-        EMAIL_ADDRESS: 0.6
-      default_on: true # Включить для всех запросов

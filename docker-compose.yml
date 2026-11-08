@@ -66,26 +66,6 @@ services:
       timeout: 5s
       retries: 10
 
-  presidio-analyzer:
-    image: mcr.microsoft.com/presidio-analyzer:latest
-    container_name: presidio-analyzer
-    restart: unless-stopped
-    ports:
-      - "5002:3000" # Пробрасываем на хост для отладки, внутри сети будет 3000
-    environment:
-      - PORT=3000 # По умолчанию Presidio Analyzer слушает 3000
-    networks: [llm-net]
-
-  presidio-anonymizer:
-    image: mcr.microsoft.com/presidio-anonymizer:latest
-    container_name: presidio-anonymizer
-    restart: unless-stopped
-    ports:
-      - "5001:3000"
-    environment:
-      - PORT=3000
-    networks: [llm-net]
-
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     container_name: clickhouse
