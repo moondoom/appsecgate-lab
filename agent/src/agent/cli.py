@@ -7,7 +7,8 @@ Subcommands:
 * ``correlate``       — one Correlator pass (rules -> alert_incidents);
 * ``propose``         — Rule-Engine: generate rule_proposals via the host LiteLLM;
 * ``promote ID``      — promote an approved rule_proposal into alert_rules;
-* ``serve``           — run the scheduler (APScheduler) with all modules.
+* ``serve``           — run the scheduler (APScheduler) with all modules;
+* ``ui``              — run the operator Web UI (NiceGUI, local, remote infra).
 """
 
 from __future__ import annotations
@@ -219,6 +220,14 @@ def cmd_approve_assets(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ui(_args: argparse.Namespace) -> int:
+    """Run the operator Web UI (NiceGUI) locally against the remote lab."""
+    from agent.ui.app import run_ui
+
+    run_ui(host=settings.ui_host, port=settings.ui_port, reload=False)
+    return 0
+
+
 def cmd_serve(_args: argparse.Namespace) -> int:
     """APScheduler scheduler: observer / correlator / rule-engine by intervals."""
     from apscheduler.schedulers.blocking import BlockingScheduler
@@ -322,6 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("approve-assets", help="promote approved/auto assets to inventory")
 
     sub.add_parser("serve", help="run scheduled agent")
+    sub.add_parser("ui", help="run operator Web UI (local, remote infra)")
     return parser
 
 
@@ -333,6 +343,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "promote": cmd_promote,
     "approve-assets": cmd_approve_assets,
     "serve": cmd_serve,
+    "ui": cmd_ui,
 }
 
 

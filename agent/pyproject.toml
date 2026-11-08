@@ -12,6 +12,8 @@ dependencies = [
     "pydantic>=2.10.0",
     "pydantic-settings>=2.7.0",
     "apscheduler>=3.11.0",
+    "nicegui>=2.20.0",
+    "pandas>=2.2.0",
 ]
 
 [project.scripts]

@@ -26,6 +26,12 @@ class Settings(BaseSettings):
 
     agent_model: str = "gemma4:26b"
 
+    # Web UI: independent session secret (never derived from the master key),
+    # host/port for the local dev server (loopback only).
+    ui_session_secret: str = Field("", alias="UI_SESSION_SECRET")
+    ui_host: str = "127.0.0.1"
+    ui_port: int = 8080
+
     metrics_port: int = 9101
 
     observer_interval_sec: int = 300

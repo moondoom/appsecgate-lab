@@ -6,7 +6,7 @@ AGENT_DIR := agent
 UV       := uv --project $(AGENT_DIR)
 
 .PHONY: help init sync lock lint fmt typecheck test test-validator check \
-        up up-gpu down clean ps logs config \
+        up up-gpu up-automation down clean ps logs config \
         ch-init ch-shell ch-ensure up-full \
         load-rules observe correlate propose promote serve \
         dashboards smoke
@@ -49,6 +49,9 @@ up: ## Start stack
 
 up-gpu: ## Start stack with GPU profile
 	$(COMPOSE) --profile gpu up -d --build
+
+up-automation: ## Start optional n8n automation service
+	$(COMPOSE) --profile automation up -d n8n
 
 down: ## Stop stack
 	$(COMPOSE) down
@@ -99,6 +102,9 @@ promote: ## Promote rule (ID=<uuid>)
 
 serve: ## Run scheduled agent (observer+correlator+rule-engine)
 	$(UV) run python -m agent.cli serve
+
+ui: ## Run operator Web UI locally (remote ClickHouse/LiteLLM)
+	$(UV) run python -m agent.cli ui
 
 ch-ensure: ## Ensure ClickHouse schema (spend_logs, etc.)
 	$(COMPOSE) exec -T litellm python3 -c "import asyncio; from litellm.rust_bridge.clickhouse import ClickHouseSpendStorage, spend_storage_config; s=ClickHouseSpendStorage(spend_storage_config()); asyncio.run(s.ensure_schema()); print('spend_logs schema ensured')"
