@@ -209,9 +209,9 @@ rule or table contract — only the sensor file and the central parser.
 Coverage taxonomy alignment (`docs/detection-coverage.md` §3 is normative for
 category availability): DNS observables are carried inside
 `suricata_eve_events` (`event_subtype='dns'`), not a separate table. The `WAF`
-category has an **implemented parser + table (`waf_events`) but live
-deployment verification is pending**: until executed evidence exists, it
-contributes no measured coverage. `APP_LOG` is unavailable (HTTP access
+category has an **implemented parser and table (`waf_events`) with verified live
+delivery**: until executed, ground-truth-linked evidence exists, it contributes
+no measured technique coverage. `APP_LOG` is unavailable (HTTP access
 metadata is not a substitute); the `FIREWALL` category has a template and
 contract table but no deployed source is claimed. The table above lists
 bindings a category *can* have; only `docs/detection-coverage.md` decides

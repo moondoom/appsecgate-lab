@@ -94,7 +94,8 @@ Cline reads these rules automatically from `.clinerules`.
 
 ## Process
 - Work through stages A–I of the plan; after each stage — `make check` and commit the result.
-- Deviations from the source document are recorded in `docs/decisions.md`.
+- Deviations from the source document are recorded as ADRs in `docs/adr/`
+  and indexed in `docs/decisions.md`.
 - Small commits, Conventional Commits style (`feat:`, `fix:`, `chore:`, `docs:`, `test:`).
 - Do not add libraries that are not in `pyproject.toml` without updating the lock file and justifying the change.
 
@@ -167,7 +168,8 @@ verify. There is no third case.
 - **Act** — implement the plan step, edits, tests, run commands.
 - If a task is "add a rule", "fix a test", "update a field" — Act, no Plan.
 - Act-model stuck for 2–3 iterations → switch to Plan.
-- Architectural deviations are recorded in `docs/decisions.md`.
+- Architectural deviations are recorded in `docs/adr/` following
+  `docs/adr/README.md`.
 
 ## What NOT to do
 - No `subprocess` with `shell=True`.
@@ -185,8 +187,8 @@ A task is complete when:
 1. `make check` is green (ruff + mypy + pytest).
 2. MCP scan is clean: `scan_diff` before commit, `scan_project` at stage end —
    0 findings or every finding documented/handled per the MCP rules.
-3. Changes match one plan stage (A–I); deviations recorded in
-   `docs/decisions.md`.
+3. Changes match one plan stage (A–I); architectural deviations are recorded in
+   `docs/adr/` and indexed in `docs/decisions.md`.
 4. No invariant violated (`spend_logs` SELECT-only, Validator unbypassed,
    Presidio before `alert_incidents.context`, no local infra).
 5. No new production dependencies without `make lock` and justification.

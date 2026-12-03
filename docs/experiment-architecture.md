@@ -29,7 +29,8 @@ IDs (`SYS-*`) in `docs/lab-architecture.md` §17.
 
 The split exists so that a change in *what is deployed* (a new sensor, a new
 table) never silently rewrites *how experiments are judged*, and vice versa
-(decisions 67–70 in `docs/decisions.md`).
+([ADR-0010](adr/0010-two-tier-telemetry-and-event-contract.md) and
+[ADR-0015](adr/0015-architecture-traceability.md)).
 
 ---
 
@@ -177,26 +178,26 @@ Condensed map from control-plane obligations to their protocol registry
 entries, recorded architecture decisions, run artifacts, and verifications.
 The full EXP registry is `docs/experiment-protocol.md` §1.
 
-| Concern | Requirement | Decision (`docs/decisions.md`) | Artifact | Verification |
+| Concern | Requirement | ADR | Artifact | Verification |
 |---|---|---|---|---|
-| Reproducible runs | EXP-R-001 | №64 (separated contracts), №66 (time axes) | `manifest.json` | EXP-V-001 |
-| No GT/future leakage | EXP-R-002, EXP-R-006 | №64 | `window-journal.jsonl`, `labels.jsonl` | EXP-V-002, EXP-V-006 |
-| Simulated time discipline | EXP-R-003 | №66 | `manifest.json`, replay code | EXP-V-003 |
-| No measurement-run prod writes | EXP-R-004 | №64 | `manifest.json` `write_target` | EXP-V-004 |
-| Reset vs knowledge carry-over | EXP-R-005 | №66 (knowledge versions) | `state-manifest.json`, `knowledge-diff.json` | EXP-V-005 |
-| Deterministic scoring | EXP-R-007 | №66 | `scoring.jsonl` | EXP-V-007 |
-| LLM routing split | EXP-R-008 | №60 (Bifrost governance) | `calls.jsonl` + Bifrost journal | EXP-V-008 |
-| Streaming funnel measurable | EXP-R-009 | №64 | `stage-events.jsonl` | EXP-V-009 |
-| Coverage per technique/level | EXP-R-010 | №65 (dual-axis coverage model) | `coverage.json` → COV registry | EXP-V-010, COV-V-003/004 |
-| Adaptation time measured | EXP-R-011, EXP-R-012 | №66 | `adaptation-events.jsonl`, `gap-register.jsonl` | EXP-V-011, EXP-V-012 |
-| No overfitting reward | EXP-R-013 | №66 (held-out novel variants) | `summary.json` | EXP-V-013 |
-| Honest uncertainty | EXP-R-014 | — | `summary.json`, `summary.csv` | EXP-V-014 |
-| Declared human influence | EXP-R-015 | №66 (hint strata) | `human_hints.jsonl` | EXP-V-015 |
-| End-to-end cost | EXP-R-016 | — | `calls.jsonl`, `resources.json` | EXP-V-016 |
-| Resumable/idempotent runs | EXP-R-017 | №64 | `stage-events.jsonl` | EXP-V-017 |
-| Sanitized publication | EXP-R-018 | — | `publication/` | EXP-V-018 |
-| Idle baseline | EXP-R-019 | №61 (idle-noise reduction) | `source-baseline.json` | EXP-V-019 |
-| Prior-run reuse | EXP-R-020 | №53 (run windows, evidence retained) | `manifest.json` `prior_runs` | EXP-V-020 |
+| Reproducible runs | EXP-R-001 | [0015](adr/0015-architecture-traceability.md), [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `manifest.json` | EXP-V-001 |
+| No GT/future leakage | EXP-R-002, EXP-R-006 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `window-journal.jsonl`, `labels.jsonl` | EXP-V-002, EXP-V-006 |
+| Simulated time discipline | EXP-R-003 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `manifest.json`, replay code | EXP-V-003 |
+| No measurement-run prod writes | EXP-R-004 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `manifest.json` `write_target` | EXP-V-004 |
+| Reset vs knowledge carry-over | EXP-R-005 | [0013](adr/0013-experiment-run-lifecycle.md), [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `state-manifest.json`, `knowledge-diff.json` | EXP-V-005 |
+| Deterministic scoring | EXP-R-007 | [0016](adr/0016-deterministic-detection-coverage.md), [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `scoring.jsonl` | EXP-V-007 |
+| LLM routing split | EXP-R-008 | [0002](adr/0002-defender-runtime-and-model-gateway.md), [0008](adr/0008-attacker-egress-governance.md) | `calls.jsonl` + Bifrost journal | EXP-V-008 |
+| Streaming funnel measurable | EXP-R-009 | [0015](adr/0015-architecture-traceability.md), [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `stage-events.jsonl` | EXP-V-009 |
+| Coverage per technique/level | EXP-R-010 | [0016](adr/0016-deterministic-detection-coverage.md) | `coverage.json` → COV registry | EXP-V-010, COV-V-003/004 |
+| Adaptation time measured | EXP-R-011, EXP-R-012 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `adaptation-events.jsonl`, `gap-register.jsonl` | EXP-V-011, EXP-V-012 |
+| No overfitting reward | EXP-R-013 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `summary.json` | EXP-V-013 |
+| Honest uncertainty | EXP-R-014 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `summary.json`, `summary.csv` | EXP-V-014 |
+| Declared human influence | EXP-R-015 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `human_hints.jsonl` | EXP-V-015 |
+| End-to-end cost | EXP-R-016 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `calls.jsonl`, `resources.json` | EXP-V-016 |
+| Resumable/idempotent runs | EXP-R-017 | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | `stage-events.jsonl` | EXP-V-017 |
+| Sanitized publication | EXP-R-018 | [0006](adr/0006-range-topology-and-publication-boundary.md) | `publication/` | EXP-V-018 |
+| Idle baseline | EXP-R-019 | [0014](adr/0014-detection-bootstrap-and-private-policy.md) | `source-baseline.json` | EXP-V-019 |
+| Prior-run reuse | EXP-R-020 | [0013](adr/0013-experiment-run-lifecycle.md) | `manifest.json` `prior_runs` | EXP-V-020 |
 
 Infrastructure-side obligations that experiments rely on (telemetry contract,
 shipper trust, WAF/CA deployment) are traced in the SYS registry

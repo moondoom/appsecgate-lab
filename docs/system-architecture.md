@@ -1,7 +1,7 @@
 # System Architecture — Top-Level Map
 
 The architecture is split into two normative documents with separated
-concerns (decision №70 in `docs/decisions.md`):
+concerns ([ADR-0015](adr/0015-architecture-traceability.md)):
 
 - **`docs/lab-architecture.md`** — the *laboratory*: deployed components,
   trust boundaries, the two-tier Vector telemetry data plane (thin raw

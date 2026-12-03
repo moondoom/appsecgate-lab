@@ -122,7 +122,9 @@ Default ports:
 
 ## Pentest range
 
-The deployed closed-loop detection range has these normative specifications:
+The [documentation map](docs/README.md) separates normative specifications,
+ADRs, operational guides, and background material. The deployed closed-loop
+detection range has these normative specifications:
 
 - [System architecture](docs/system-architecture.md) — top-level map and
   shared invariants, linking the two architecture contracts.
@@ -178,7 +180,8 @@ managed `.env.lab` mapping, local-agent setup, and a read-only SSH example.
 ├── rules/static/           # 18 static SQL correlation rules
 ├── scenarios/range/        # Versioned machine-readable attack/benign scenarios
 ├── terraform/              # Proxmox/Yandex range environments and modules
-├── docs/                   # decisions, range design/test plan, remote debugging
+├── docs/                   # documentation map, normative contracts, guides
+│   └── adr/                # architecture decision records
 └── docker-compose.yml      # detector/model gateway services
 ```
 
@@ -202,13 +205,6 @@ docker compose restart grafana   # when adding the provider for the first time
 ```
 
 Grafana → http://localhost:3000, folder **AppSecGate**.
-
-## Screenshots
-
-| Dashboard | Screenshot |
-| :--- | :--- |
-| **Agent Activity Control** | [`docs/img/agent-activity-control.png`](docs/img/agent-activity-control.png) |
-| **Raw Views Explorer** | [`docs/img/raw-views-explorer.png`](docs/img/raw-views-explorer.png) |
 
 ## LiteLLM Admin UI
 
@@ -240,7 +236,8 @@ rules automatically from `.clinerules`.
 The stack is wired end-to-end in the sandbox: LiteLLM traffic → ClickHouse
 `spend_logs` → derived `security_logs` views → observer/correlator/rule-engine
 loop → proposals, with Grafana dashboards on top. Everything is exercised on
-test data only. Tracked decisions and deviations: `docs/decisions.md`.
+test data only. Architecture decisions live in `docs/adr/`; the categorized
+register and legacy mapping are in `docs/decisions.md`.
 
 ## License
 
