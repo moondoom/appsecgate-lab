@@ -1,16 +1,36 @@
 ---
+- name: Enable the official OISF Suricata 8 repository for JA4
+  ansible.builtin.apt_repository:
+    repo: "{{ suricata_apt_repo }}"
+    filename: oisf-suricata-8_0
+    state: present
+    update_cache: true
+  when: suricata_enable_ja4 | default(false)
+
 - name: Install router dataplane packages
   ansible.builtin.apt:
     name:
       - nftables
-      - suricata
-      - suricata-update
       - softflowd
       - dnsmasq
     state: present
     # Isolated segments lose apt egress after bootstrap; refresh the cache
     # only while the bootstrap window is open (router_bootstrap_egress).
     update_cache: "{{ router_bootstrap_egress | default(false) }}"
+
+- name: Remove the standalone updater superseded by Suricata 8
+  ansible.builtin.apt:
+    name: suricata-update
+    state: absent
+    update_cache: false
+  when: suricata_enable_ja4 | default(false)
+
+- name: Install the pinned Suricata 8 package for JA4
+  ansible.builtin.apt:
+    name: "suricata={{ suricata_package_version }}"
+    state: present
+    update_cache: false
+  when: suricata_enable_ja4 | default(false)
 
 - name: Fetch the ET Open ruleset (suricata-update)
   # --no-merge: keep the individual emerging-*.rules category files — the
@@ -63,7 +83,7 @@
     src: suricata.yaml.j2
     dest: /etc/suricata/suricata.yaml
     owner: root
-    group: root
+    group: suricata
     mode: "0640"
     validate: "suricata -T -c %s"
   notify: Restart suricata
@@ -73,7 +93,7 @@
     src: threshold.config.j2
     dest: /etc/suricata/threshold.config
     owner: root
-    group: root
+    group: suricata
     mode: "0640"
   notify: Restart suricata
 

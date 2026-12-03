@@ -1,0 +1,29 @@
+# Sensor: auditd audit.log -> envelope -> central Vector.
+#
+# Thin shipper: raw audit.log lines are forwarded untouched. The SYSCALL /
+# EXECVE pairing, hex argv decoding and the serial-grouped `reduce` all run
+# on the central Vector (auditd_execve.yaml there groups by
+# serial+source_host, so multi-host serial collisions cannot merge).
+# audit.log must be readable by the shipper user (adm group — handled by
+# the vector_shipper role).
+
+sources:
+  audit_file:
+    type: file
+    include: ["/var/log/audit/audit.log"]
+    ignore_checkpoints: false
+
+transforms:
+  envelope_auditd_raw:
+    type: remap
+    inputs: [audit_file]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "auditd_raw"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-host-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = to_string(.file) ?? ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

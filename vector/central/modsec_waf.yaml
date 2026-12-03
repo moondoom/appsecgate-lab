@@ -1,0 +1,123 @@
+# Central parser: ModSecurity JSON audit envelopes -> security_logs.waf_events
+#
+# ModSecurity JSON audit log (SecAuditLogFormat JSON), one object per line,
+# forwarded raw by the sensors. Expected structure (all optional fields are
+# probed, never invented):
+#   transaction.time_stamp     e.g. "Thu Dec  3 10:11:12 2026" (also RFC 3339)
+#   transaction.transaction_id (or unique_id)
+#   transaction.client_ip / client_port / host_ip / host_port
+#   transaction.request.method / uri / headers."User-Agent"
+#   transaction.response.http_code
+#   transaction.messages[].details.ruleId / message
+#   transaction.audit_data.action (e.g. "Blocked") — intervention
+# Records that are not JSON or whose time_stamp parses with neither known
+# format fail the remap and are dropped with an error metric — never
+# silently re-timestamped.
+
+transforms:
+  parse_waf:
+    type: remap
+    inputs: [route_source.waf]
+    source: |
+      raw_input = to_string!(.raw)
+      src_host = to_string(.source_host) ?? "unknown"
+      zone_v = to_string(.zone) ?? ""
+      rec = parse_json!(raw_input)
+      txn = object(rec.transaction) ?? {}
+      # Timestamp: current ModSecurity uses "Thu Dec  3 10:11:12 2026";
+      # older images may use dash-separated or RFC 3339 timestamps.
+      ts_raw = to_string(txn.time_stamp) ?? ""
+      ts = parse_timestamp(ts_raw, format: "%a %b %e %T %Y") ?? parse_timestamp(ts_raw, format: "%d-%b-%Y %T.%6f") ?? parse_timestamp(ts_raw, format: "%+") ?? null
+      if ts == null {
+        abort
+      }
+      tid = ""
+      if exists(txn.transaction_id) { tid = to_string(txn.transaction_id) ?? "" }
+      if tid == "" && exists(txn.unique_id) { tid = to_string(txn.unique_id) ?? "" }
+      if tid == "" && exists(rec.transaction_id) { tid = to_string(rec.transaction_id) ?? "" }
+      # Deterministic ID: the transaction's own ID when present, else a
+      # content hash (same record re-ingested yields the same ID).
+      .event_id = if tid != "" { "waf-" + tid } else { sha1("waf|" + src_host + "|" + raw_input) }
+      .event_time = ts
+      .ingest_time = now()
+      .source = "waf"
+      .source_host = src_host
+      .zone = zone_v
+      .request_id = tid
+      .flow_id = ""
+      .trace_id = ""
+      .src = to_string(txn.client_ip) ?? ""
+      .src_port = to_int(txn.client_port) ?? 0
+      .dst = to_string(txn.host_ip) ?? ""
+      .dst_port = to_int(txn.host_port) ?? 0
+      .proto = "tcp"
+      .principal = ""
+      req = object(txn.request) ?? {}
+      resp = object(txn.response) ?? {}
+      .method = to_string(req.method) ?? ""
+      .path = truncate(to_string(req.uri) ?? "", limit: 500)
+      status = to_int(resp.http_code) ?? 0
+      .status_code = status
+      ua = ""
+      if exists(req.headers."User-Agent") { ua = to_string(req.headers."User-Agent") ?? "" }
+      if ua == "" && exists(req.headers."user-agent") { ua = to_string(req.headers."user-agent") ?? "" }
+      .user_agent = truncate(ua, limit: 300)
+      msgs = array(txn.messages) ?? []
+      rule_ids = map_values(msgs) -> |m| { to_string(m.details.ruleId) ?? "" }
+      rule_ids = filter(rule_ids) -> |v, _index| { v != "" }
+      .rule_ids = rule_ids
+      first_msg = ""
+      if length(msgs) > 0 { first_msg = to_string(msgs[0].message) ?? "" }
+      .message = truncate(first_msg, limit: 500)
+      # Anomaly score and intervention only when the record carries them;
+      # absent -> table defaults (0 / ''), never invented.
+      score = 0.0
+      if exists(txn.anomaly_score) { score = to_float(txn.anomaly_score) ?? 0.0 }
+      if exists(txn.audit_data.anomaly_score) { score = to_float(txn.audit_data.anomaly_score) ?? score }
+      .anomaly_score = score
+      intervention = ""
+      if exists(txn.audit_data.action) { intervention = to_string(txn.audit_data.action) ?? "" } else if exists(rec.audit_data.action) { intervention = to_string(rec.audit_data.action) ?? "" }
+      # A WAF JSON audit row with rule matches and an actual 403 is derived
+      # blocking evidence even when this image omits audit_data.action. Keep
+      # the derived marker explicit instead of inventing a native action.
+      if intervention == "" && status == 403 && length(rule_ids) > 0 { intervention = "inferred_http_403" }
+      .intervention = intervention
+      intervention_lc = downcase(intervention)
+      blocked = contains(intervention_lc, "block") || contains(intervention_lc, "drop") || contains(intervention_lc, "deny") || contains(intervention_lc, "reject") || contains(intervention_lc, "intervention") || intervention_lc == "inferred_http_403"
+      .action = if intervention != "" {
+        intervention_lc
+      } else if length(rule_ids) > 0 {
+        "detected"
+      } else {
+        "pass"
+      }
+      .outcome = if blocked { "alert" } else { "success" }
+      .transaction_id = tid
+      .bytes_in = to_int(req.body_length) ?? 0
+      .bytes_out = to_int(resp.body_length) ?? 0
+      .evidence = truncate(first_msg, limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "modsec-waf-central-1"
+
+  # Enrichment hook (currently a pass-through; see receiver.yaml header).
+  enrich_waf:
+    type: remap
+    inputs: [parse_waf]
+    source: |
+      . = .
+
+sinks:
+  clickhouse_waf_events:
+    type: clickhouse
+    inputs: [enrich_waf]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: waf_events
+    batch: { max_events: 500, timeout_secs: 2 }
+    buffer: { type: disk, max_size: 268435488, when_full: block }
+    skip_unknown_fields: true

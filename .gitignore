@@ -38,6 +38,7 @@ terraform/**/inventory*.yaml
 ansible/.env
 ansible/secrets.yml
 ansible/.known_hosts
+ansible/.runtime/
 
 # Docker
 *.tar

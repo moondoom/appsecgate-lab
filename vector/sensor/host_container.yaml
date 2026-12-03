@@ -1,0 +1,27 @@
+# Sensor: host/container JSON events -> envelope -> central Vector.
+#
+# Generic template for host/container runtime emitters producing JSON lines;
+# the central Vector parses them into security_logs.host_container_events.
+# On the default range targets auditd (auditd_execve.yaml) is the real
+# emitter; this stays a template for JSON-emitting runtimes.
+
+sources:
+  host_container_file:
+    type: file
+    include: ["/var/log/host/events.json"]
+    ignore_checkpoints: false
+
+transforms:
+  envelope_host_container:
+    type: remap
+    inputs: [host_container_file]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "host_container"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-host-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = to_string(.file) ?? ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

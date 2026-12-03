@@ -80,3 +80,40 @@ class TestAnsibleConfigSafety:
     def test_secrets_stay_gitignored(self) -> None:
         assert "ansible/secrets.yml" in GITIGNORE
         assert "ansible/.env" in GITIGNORE
+
+
+class TestRangeTLS:
+    def test_controller_pki_is_ignored_and_local_only(self) -> None:
+        assert "ansible/.runtime/" in GITIGNORE
+        site = (ANSIBLE_DIR / "playbooks" / "site.yml").read_text(encoding="utf-8")
+        assert "hosts: localhost\n  gather_facts: false\n  become: false" in site
+        assert "tls_material" in site
+
+    def test_ca_private_key_is_never_deployed(self) -> None:
+        targets = (ANSIBLE_DIR / "roles" / "targets" / "tasks" / "main.yml").read_text(
+            encoding="utf-8"
+        )
+        attacker = (ANSIBLE_DIR / "roles" / "attacker" / "tasks" / "main.yml").read_text(
+            encoding="utf-8"
+        )
+        assert "root-ca.key" not in targets
+        assert "root-ca.key" not in attacker
+        assert "range-root-ca.crt" in attacker
+
+    def test_dynamic_artex_images_use_the_ca_aware_derivatives(self) -> None:
+        env = (ANSIBLE_DIR / "roles" / "attacker" / "templates" / "artex.env.j2").read_text(
+            encoding="utf-8"
+        )
+        assert "ARTEX_WORKER_IMAGE=artex-worker:range-ca" in env
+        assert "ARTEX_EGRESS_PROXY_IMAGE=artex-egress-proxy:range-ca" in env
+        dockerfile = (
+            ANSIBLE_DIR / "roles" / "attacker" / "templates" / "Dockerfile.range-ca.j2"
+        ).read_text(encoding="utf-8")
+        assert "update-ca-certificates" in dockerfile
+        assert "root-ca.key" not in dockerfile
+
+    def test_clean_run_removes_dynamic_task_containers(self) -> None:
+        playbook = (ANSIBLE_DIR / "playbooks" / "range-run.yml").read_text(encoding="utf-8")
+        assert "Remove dynamic ARTEX task containers" in playbook
+        assert "artex-worker-" in playbook
+        assert "artex-egress-" in playbook

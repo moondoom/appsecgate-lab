@@ -1,41 +1,39 @@
-# Vector template: sshd auth events (systemd journal) -> security_logs.app_auth_events
+# Central parser: sshd journal envelopes -> security_logs.app_auth_events
 #
-# Deploy on range workload hosts (pseudonym range-app-01). Reads the systemd
-# journal for the ssh unit and keeps only password/publickey auth results;
-# the shipper user must be in the systemd-journal group (handled by the
-# vector_shipper role). Lines that are not auth results (connection noise,
-# disconnects) fail the regex and are dropped by abort — deliberately, they
-# carry no auth signal.
-# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
-
-sources:
-  sshd_journal:
-    type: journald
-    include_units: ["ssh.service", "sshd.service"]
+# Raw journal messages forwarded by the sensors; the journal timestamp is
+# preserved in `source_ts` and becomes event_time. Lines that are not auth
+# results (connection noise, disconnects) fail the regex and are dropped by
+# abort — deliberately, they carry no auth signal.
 
 transforms:
   parse_sshd_auth:
     type: remap
-    inputs: [sshd_journal]
+    inputs: [route_source.auth_journald]
     source: |
-      msg = to_string!(.message)
+      msg = to_string!(.raw)
+      src_host = to_string(.source_host) ?? "unknown"
+      zone_v = to_string(.zone) ?? ""
       parsed, err = parse_regex(msg, r'^(?<verb>Failed|Accepted) (?<method>\S+) for (?:invalid user )?(?<account>\S+) from (?<src>\S+) port (?<port>[0-9]+)')
       if err != null {
         abort
       }
-      ts = .timestamp
+      # The journal timestamp travels in the native envelope as a timestamp.
+      if !is_timestamp(.source_ts) {
+        abort
+      }
+      ts = .source_ts
       .event_id = sha1("app_auth|" + (to_string(ts) ?? "") + "|" + msg)
       .event_time = ts
       .ingest_time = now()
       .source = "app_auth"
-      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-app-01"
-      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .source_host = src_host
+      .zone = zone_v
       .request_id = ""
       .flow_id = ""
       .trace_id = ""
       .src = parsed.src
       .src_port = to_int(parsed.port) ?? 0
-      .dst = to_string(.host) ?? ""
+      .dst = src_host
       .dst_port = 22
       .proto = "tcp"
       .principal = parsed.account
@@ -49,12 +47,19 @@ transforms:
       .evidence = truncate(evidence_str, limit: 200)
       .raw = msg
       .schema_version = "1"
-      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "auth-journald-1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "auth-journald-central-2"
+
+  # Enrichment hook (currently a pass-through; see receiver.yaml header).
+  enrich_sshd_auth:
+    type: remap
+    inputs: [parse_sshd_auth]
+    source: |
+      . = .
 
 sinks:
-  clickhouse_app_auth:
+  clickhouse_app_auth_journald:
     type: clickhouse
-    inputs: [parse_sshd_auth]
+    inputs: [enrich_sshd_auth]
     endpoint: http://${CLICKHOUSE_HOST}:8123/
     auth:
       strategy: basic
@@ -62,4 +67,6 @@ sinks:
       password: ${VECTOR_CH_PASSWORD}
     database: security_logs
     table: app_auth_events
+    batch: { max_events: 500, timeout_secs: 2 }
+    buffer: { type: disk, max_size: 268435488, when_full: block }
     skip_unknown_fields: true

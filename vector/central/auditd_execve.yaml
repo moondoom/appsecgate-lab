@@ -1,29 +1,21 @@
-# Vector template: auditd audit.log -> security_logs.host_container_events
+# Central parser: raw auditd lines -> security_logs.host_container_events
 #
-# Deploy on range workload hosts running auditd (pseudonym range-host-01).
+# The sensors ship raw audit.log lines untouched; all parsing runs here.
 # Parses the SYSCALL/EXECVE record pair of every audited event and merges
-# the two lines by audit serial with the `reduce` transform; all other
-# record types (CWD, PATH, PROCTITLE, ...) are dropped. audit.log must be
-# readable by the shipper user (auditd.conf `log_group = adm`, shipper user
-# in the adm group — handled by the vector_shipper role).
-# argv is unrolled to a0..a7: VRL has no loops, and reverse-shell/forwarding
-# command lines the detection rules match on fit well within eight args.
-# Records with an unparseable header fail the remap and are dropped with an
-# error metric — never silently re-timestamped.
-# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
-
-sources:
-  audit_file:
-    type: file
-    include: ["/var/log/audit/audit.log"]
-    ignore_checkpoints: false
+# the two lines by (source_host, audit serial) with the `reduce` transform —
+# the host must be part of the group key because audit serials collide
+# across hosts. All other record types (CWD, PATH, PROCTITLE, ...) are
+# dropped. argv is unrolled to a0..a7: VRL has no loops, and reverse-shell /
+# forwarding command lines the detection rules match on fit well within
+# eight args. Records with an unparseable header fail the remap and are
+# dropped with an error metric — never silently re-timestamped.
 
 transforms:
-  split_records:
+  split_audit_records:
     type: remap
-    inputs: [audit_file]
+    inputs: [route_source.auditd_raw]
     source: |
-      parsed, err = parse_regex(to_string!(.message), r'^type=(?<rtype>[A-Z]+) msg=audit\((?<sec>[0-9]+)\.(?<ms>[0-9]+):(?<serial>[0-9]+)\): (?<rest>.*)$')
+      parsed, err = parse_regex(to_string!(.raw), r'^type=(?<rtype>[A-Z]+) msg=audit\((?<sec>[0-9]+)\.(?<ms>[0-9]+):(?<serial>[0-9]+)\): (?<rest>.*)$')
       if err != null || !includes(["SYSCALL", "EXECVE"], parsed.rtype) {
         abort
       }
@@ -32,7 +24,7 @@ transforms:
       sec = to_int!(parsed.sec)
       ms = to_int(parsed.ms) ?? 0
       # Carry epoch ms through the reduce: min/max mergers accept numbers,
-      # not timestamps; converted back to a timestamp in build_event.
+      # not timestamps; converted back to a timestamp in build_audit_event.
       .event_ms = sec * 1000 + ms
       if parsed.rtype == "SYSCALL" {
         if exists(kv.exe) { .sys_exe = to_string!(kv.exe) }
@@ -54,12 +46,11 @@ transforms:
         if argc > 5 && exists(kv.a5) { args = push(args, to_string!(kv.a5)) }
         if argc > 6 && exists(kv.a6) { args = push(args, to_string!(kv.a6)) }
         if argc > 7 && exists(kv.a7) { args = push(args, to_string!(kv.a7)) }
-        .exec_args = join(args, " ") ?? ""
         # auditd hex-encodes argv values containing spaces/special chars —
         # exactly where reverse-shell indicators live. Decode base16-looking
         # values back (even length, >= 6 chars to limit false positives).
         decoded = map_values(args) -> |v| {
-          s = to_string!(v)
+          s = to_string(v)
           if match(s, r'^[0-9A-F]{6,}$') && mod(length(s), 2) == 0 {
             d, derr = decode_base16(s)
             if derr == null { to_string(d) } else { s }
@@ -70,15 +61,19 @@ transforms:
         .exec_args = join(decoded, " ") ?? ""
       }
 
-  # SYSCALL and EXECVE lines of one audit event are adjacent in audit.log;
-  # group by serial and flush quickly so host_container rows are near-realtime.
-  group_records:
+  # SYSCALL and EXECVE lines of one audit event are adjacent in audit.log and
+  # the sensor keeps ordering per file; group by (host, serial) and flush
+  # quickly so host_container rows are near-realtime.
+  group_audit_records:
     type: reduce
-    inputs: [split_records]
-    group_by: [serial]
+    inputs: [split_audit_records]
+    group_by: [source_host, serial]
     expire_after_ms: 3000
     merge_strategies:
       serial: retain
+      source_host: retain
+      zone: retain
+      raw: concat_newline
       event_ms: min
       sys_exe: flat_unique
       sys_success: flat_unique
@@ -88,9 +83,9 @@ transforms:
       sys_key: flat_unique
       exec_args: flat_unique
 
-  build_event:
+  build_audit_event:
     type: remap
-    inputs: [group_records]
+    inputs: [group_audit_records]
     source: |
       exe_arr = array(.sys_exe) ?? []
       if length(exe_arr) == 0 {
@@ -124,12 +119,11 @@ transforms:
       if !is_execve && includes(["", "unset", "4294967295"], principal_str) {
         abort
       }
-      .event_id = sha1("host_container|" + to_string!(.serial))
+      .event_id = sha1("host_container|" + to_string!(.source_host) + "|" + to_string!(.serial))
       .event_time = from_unix_timestamp!(.event_ms, unit: "milliseconds")
       .ingest_time = now()
       .source = "host_container"
-      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-host-01"
-      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      # source_host and zone were retained by the reduce group.
       .request_id = ""
       .flow_id = ""
       .trace_id = ""
@@ -156,9 +150,10 @@ transforms:
       .container_id = ""
       evidence_str = join!([exe, " ", exe_args], " ")
       .evidence = truncate(evidence_str, limit: 200)
-      .raw = to_string(.message) ?? ""
+      # raw is the newline-joined SYSCALL+EXECVE pair from the reduce.
+      .raw = truncate(to_string(.raw) ?? "", limit: 4000)
       .schema_version = "1"
-      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "auditd-1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "auditd-central-2"
       del(.serial)
       del(.event_ms)
       del(.sys_exe)
@@ -168,11 +163,21 @@ transforms:
       del(.sys_syscall)
       del(.sys_key)
       del(.exec_args)
+      del(.file)
+      del(.source_ts)
+      del(.sensor_time)
+
+  # Enrichment hook (currently a pass-through; see receiver.yaml header).
+  enrich_audit_events:
+    type: remap
+    inputs: [build_audit_event]
+    source: |
+      . = .
 
 sinks:
-  clickhouse_host_events:
+  clickhouse_audit_events:
     type: clickhouse
-    inputs: [build_event]
+    inputs: [enrich_audit_events]
     endpoint: http://${CLICKHOUSE_HOST}:8123/
     auth:
       strategy: basic
@@ -180,4 +185,6 @@ sinks:
       password: ${VECTOR_CH_PASSWORD}
     database: security_logs
     table: host_container_events
+    batch: { max_events: 500, timeout_secs: 2 }
+    buffer: { type: disk, max_size: 268435488, when_full: block }
     skip_unknown_fields: true

@@ -3,22 +3,25 @@
 # group_vars/all.yml; this file keeps the target-specific shipper env,
 # fixtures and auditd rules.
 
-# Shipper environment (env file deployed next to the config). The password
-# comes from gitignored ansible/secrets.yml.
+# Sensor environment (env file deployed next to the config). Thin shippers
+# only: raw envelopes forwarded to the central Vector on lab-detector :6000.
+# No ClickHouse credentials — sensors have no route to :8123 and no CH user.
 vector_env:
-  CLICKHOUSE_HOST: "{{ lab_detector_address }}"
-  VECTOR_CH_USER: vector
+  VECTOR_CENTRAL_ADDRESS: "{{ lab_detector_address }}"
+  VECTOR_CENTRAL_PORT: "{{ vector_central_port }}"
   VECTOR_HEARTBEAT_SOURCE: "{{ range_role }}"
   VECTOR_SOURCE_HOST: "{{ inventory_hostname }}"
   VECTOR_SOURCE_ZONE: "{{ range_network }}"
-  VECTOR_PARSER_VERSION: "1"
   FIREWALL_SYSLOG_PORT: "5514"
 
-# Shipper configs deployed to targets: fixture HTTP access logs, auditd
-# execve/file events, sshd auth from the journal, and the heartbeat. The
-# role removes any other templates left from earlier deploys.
+# Sensor configs deployed to targets: the shared forwarder, fixture HTTP
+# access logs, the ModSecurity JSON audit log (WAF), auditd execve/file
+# events, sshd auth from the journal, and the heartbeat. The role removes
+# any other configs left from earlier deploys.
 vector_configs:
+  - forward.yaml
   - http_access.yaml
+  - modsec_audit.yaml
   - auditd_execve.yaml
   - auth_journald.yaml
   - heartbeats.yaml

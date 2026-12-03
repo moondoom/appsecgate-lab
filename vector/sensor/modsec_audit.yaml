@@ -1,0 +1,28 @@
+# Sensor: ModSecurity JSON audit log -> envelope -> central Vector.
+#
+# Reads the ModSecurity audit log (SecAuditLogFormat JSON, one JSON object
+# per line) written by the owasp/modsecurity-crs nginx container on the
+# range targets. Thin shipper: no parsing here; the central Vector parses
+# each record into security_logs.waf_events. Lines that are not JSON fail
+# the central parse and are dropped with an error metric — never re-timed.
+
+sources:
+  modsec_audit_file:
+    type: file
+    include: ["/var/log/nginx/modsec_audit.log"]
+    ignore_checkpoints: false
+
+transforms:
+  envelope_waf:
+    type: remap
+    inputs: [modsec_audit_file]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "waf"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-target-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = to_string(.file) ?? ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

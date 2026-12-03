@@ -3,6 +3,10 @@
 # state with the grafana_ro read-only role. The range router's forward
 # chain restricts this to lab-detector; no other base-net host can reach it.
 services:
+  artex:
+    image: artex:range-ca
+  artex-runner:
+    image: artex-runner:range-ca
   postgres:
     ports:
       - "{{ ansible_host }}:5432:5432"

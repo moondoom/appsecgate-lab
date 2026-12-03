@@ -1,0 +1,43 @@
+# Sensor: shipper heartbeat -> envelope -> central Vector.
+#
+# Every sensor runs this alongside its source configs so rule
+# 18_source_silence sees a heartbeat per expected source. The central Vector
+# writes these envelopes to security_logs.source_heartbeats — sensors never
+# talk to ClickHouse directly.
+# VECTOR_HEARTBEAT_SOURCE is required (fail-fast if unset) and must match a
+# row in security_logs.range_expected_sources for this host.
+# NOTE: events_per_min stays 0; rule 18 uses heartbeat recency, not the rate.
+
+sources:
+  internal:
+    type: internal_metrics
+    scrape_interval_secs: 60
+
+transforms:
+  keep_output_counter:
+    type: filter
+    inputs: [internal]
+    # uptime_seconds is a gauge emitted on every scrape even when the shipper
+    # is idle; event counters only exist once traffic flows and would leave
+    # idle shippers heartbeat-less (false source_silence positives).
+    condition: '.name == "uptime_seconds"'
+
+  # The vector sink forwards log events; convert the metric first.
+  to_log:
+    type: metric_to_log
+    inputs: [keep_output_counter]
+
+  envelope_heartbeat:
+    type: remap
+    inputs: [to_log]
+    source: |
+      .source = "heartbeat"
+      .hb_source = get_env_var!("VECTOR_HEARTBEAT_SOURCE")
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-shipper-01"
+      .zone = get_env_var("VECTOR_SOURCE_ZONE") ?? ""
+      .file = ""
+      .raw = ""
+      .sensor_time = now()
+      .hb_events_per_min = 0
+      .hb_status = "ok"
+      .hb_message = ""

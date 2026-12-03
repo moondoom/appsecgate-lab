@@ -1,0 +1,51 @@
+# Central parser: sensor heartbeat envelopes -> security_logs.source_heartbeats
+#
+# Sensor heartbeats arrive through the same vector v2 receiver as everything
+# else (sensors never touch ClickHouse). `hb_source` must match a row in
+# security_logs.range_expected_sources for that host; envelopes without it
+# are dropped (abort) rather than written as an unnamed source.
+# heartbeat_time is the sensor-side generation time carried in the envelope
+# (sensor_time); rule 18 uses recency of the row, not the rate field.
+
+transforms:
+  build_heartbeat:
+    type: remap
+    inputs: [route_source.heartbeat]
+    source: |
+      hb_source = to_string(.hb_source) ?? ""
+      if hb_source == "" {
+        abort
+      }
+      .source = hb_source
+      .source_host = to_string(.source_host) ?? "unknown"
+      .heartbeat_time = if is_timestamp(.sensor_time) { .sensor_time } else { now() }
+      .ingest_time = now()
+      .events_per_min = to_int(.hb_events_per_min) ?? 0
+      .status = to_string(.hb_status) ?? "ok"
+      .message = to_string(.hb_message) ?? ""
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "heartbeat-central-2"
+      del(.hb_source)
+      del(.hb_events_per_min)
+      del(.hb_status)
+      del(.hb_message)
+      del(.sensor_time)
+      del(.source_ts)
+      del(.file)
+      del(.zone)
+      del(.raw)
+
+sinks:
+  clickhouse_heartbeats:
+    type: clickhouse
+    inputs: [build_heartbeat]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: source_heartbeats
+    batch: { max_events: 500, timeout_secs: 2 }
+    buffer: { type: disk, max_size: 268435488, when_full: block }
+    skip_unknown_fields: true

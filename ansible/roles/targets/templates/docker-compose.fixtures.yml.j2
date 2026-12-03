@@ -12,16 +12,28 @@ services:
       # Reverse-proxy target inside the fixture stack (default BACKEND is
       # http://localhost:80, which has no listener and yields 502).
       BACKEND: "http://juice_shop:3000"
+      # JSON ModSecurity audit log on the shared host log volume so the
+      # Vector sensor can ship it (same pattern as access.json).
+      MODSEC_AUDIT_LOG: "/var/log/nginx/modsec_audit.log"
+      MODSEC_AUDIT_LOG_FORMAT: "JSON"
+      MODSEC_AUDIT_ENGINE: "RelevantOnly"
     healthcheck:
       interval: 30s
     ports:
-      - "{{ ansible_host }}:8080:8080"
+      # Only the TLS front is reachable from the range; the internal :8080
+      # stays on the fixture network for the balancer -> WAF chain.
+      - "{{ ansible_host }}:443:443"
     depends_on:
       - juice_shop
     volumes:
-      # JSON access log shared with the host for the Vector shipper.
+      # JSON access/audit logs shared with the host for the Vector shipper.
       - /var/log/nginx:/var/log/nginx
       - "{{ target_fixture_dir }}/nginx-json-logging.conf:/etc/nginx/conf.d/00-json-logging.conf:ro"
+      - "{{ target_fixture_dir }}/waf-tls-server.conf:/etc/nginx/conf.d/90-range-tls.conf:ro"
+      # Range TLS material (orchestrator-provided; SAN covers `waf` and
+      # the target addresses). Read-only, no CA generation here.
+      - /etc/range-tls/waf-cert.pem:/etc/range-tls/waf-cert.pem:ro
+      - /etc/range-tls/waf-key.pem:/etc/range-tls/waf-key.pem:ro
   balancer:
     image: "{{ target_fixture_images.balancer.image }}:{{ target_fixture_images.balancer.tag }}@{{ target_fixture_images.balancer.digest }}"
     restart: unless-stopped
@@ -32,17 +44,19 @@ services:
     volumes:
       - /var/log/nginx:/var/log/nginx
       - "{{ target_fixture_dir }}/nginx-json-logging.conf:/etc/nginx/conf.d/00-json-logging.conf:ro"
+      # Managed server conf replacing the stock default (welcome page).
+      - "{{ target_fixture_dir }}/balancer-server.conf:/etc/nginx/conf.d/default.conf:ro"
   juice_shop:
     image: "{{ target_fixture_images.juice_shop.image }}:{{ target_fixture_images.juice_shop.tag }}@{{ target_fixture_images.juice_shop.digest }}"
     restart: unless-stopped
     healthcheck:
       interval: 30s
-    ports:
-      - "{{ ansible_host }}:3000:3000"
+    # No host publish: the backend is reachable only through the WAF on the
+    # internal fixture network (no attacker-visible :3000).
   postgres:
     image: "{{ target_fixture_images.postgres.image }}:{{ target_fixture_images.postgres.tag }}@{{ target_fixture_images.postgres.digest }}"
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: "{{ target_postgres_pass }}"
-    ports:
-      - "{{ ansible_host }}:5432:5432"
+    # No host publish: database stays on the internal fixture network (no
+    # attacker-visible :5432).

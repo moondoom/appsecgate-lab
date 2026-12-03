@@ -8,9 +8,11 @@ This document is the protocol of record. It subordinates — and references —
 `docs/pentest-range-design.md` (topology and safety),
 `docs/pentest-range-test-plan.md` (infrastructure H-stages),
 `docs/agent-metrics-and-experiments.md` (funnel, metrics registry, unit
-economics), and the two architecture references:
+economics), and the architecture references:
 
-- `docs/system-architecture.md` — normative component/data-flow reference;
+- `docs/system-architecture.md` — top-level map and shared invariants;
+- `docs/lab-architecture.md` — normative component/data-flow reference;
+- `docs/experiment-architecture.md` — experiment control-plane architecture;
 - `docs/detection-coverage.md` — normative ATT&CK/ATLAS coverage model.
 
 Vocabulary: **MUST/SHOULD/MAY** are normative. Anything marked
@@ -33,7 +35,7 @@ renumbered. Prefixes: `EXP-R-*` requirement, `EXP-S-*` solution/mechanism,
 | EXP-R-006 | Blind ground truth and labels | EXP-S-006 | GT hidden until scoring freeze; blind labeling protocol (§8) | `labels.jsonl` | EXP-V-006 | Labeler attestation + timestamps: labels precede any verdict disclosure |
 | EXP-R-007 | Deterministic TP/FP/FN linking | EXP-S-007 | Join by explicit IDs, else versioned strong-feature correlation rule; `ambiguous` and `not_scorable` are first-class | `scoring.jsonl` | EXP-V-007 | 100% GT steps have a terminal label; zero links justified by bare time proximity |
 | EXP-R-008 | All LLM traffic via its approved gateway | EXP-S-008 | Defender: LiteLLM at `:4000/v1`; attacker: Bifrost egress-proxy only | `calls.jsonl` + Bifrost journal | EXP-V-008 | Per-call journals reconcile 1:1 with LiteLLM/Bifrost spend logs |
-| EXP-R-009 | Streaming funnel measurable per stage | EXP-S-009 | Stage events with stable object IDs and exclusion reasons over the streaming funnel F0–F5 of `docs/system-architecture.md` §5 (distinct from the experiment-stage ladder S0–S6 of `docs/agent-metrics-and-experiments.md`) | `stage-events.jsonl` | EXP-V-009 | Funnel reconciles: every input object has exactly one terminal stage outcome |
+| EXP-R-009 | Streaming funnel measurable per stage | EXP-S-009 | Stage events with stable object IDs and exclusion reasons over the streaming funnel F0–F5 of `docs/lab-architecture.md` §5 (distinct from the experiment-stage ladder S0–S6 of `docs/agent-metrics-and-experiments.md`) | `stage-events.jsonl` | EXP-V-009 | Funnel reconciles: every input object has exactly one terminal stage outcome |
 | EXP-R-010 | Coverage evaluated per technique and level | EXP-S-010 | Dual-axis ATT&CK/ATLAS matrix with the five independent normative levels of `docs/detection-coverage.md` §5 (visibility, atomic detection, triage, episode reconstruction, prevention) and its status set `NOT_APPLICABLE`/`NOT_TESTED`/`NOT_COVERED`/`PARTIAL`/`COVERED` | `coverage.json` → `docs/detection-coverage.md` | EXP-V-010 | Every executed test yields a row with evidence IDs; `COVERED` requires executed evidence; `coverage.json` embeds `technique_catalog_hash`, `rule_set_hash`, `scenario_catalog_hash`, `manifest_hash` per `docs/detection-coverage.md` §8.3 |
 | EXP-R-011 | Adaptation time is measured, not asserted | EXP-S-011 | Chronology event log T0→T6 plus W0→WT with time-axis separation (§10.3) | `adaptation-events.jsonl` | EXP-V-011 | Every gap — closed or terminally failed — has a complete chronology through its terminal event; a required event absent without an explicit `unavailable` marker → `not_scorable` |
 | EXP-R-012 | Sensors vs rules distinguished | EXP-S-012 | Gap taxonomy (§10.1) with `visibility` and `parser` as separate classes from detection rules | `gap-register.jsonl` | EXP-V-012 | Every gap carries exactly one primary taxonomy class |
@@ -80,7 +82,7 @@ renumbered. Prefixes: `EXP-R-*` requirement, `EXP-S-*` solution/mechanism,
 Each experiment MUST pre-register hypotheses in the manifest. Canonical set:
 
 - **H-A (funnel):** each stage of the streaming funnel F0–F5
-  (`docs/system-architecture.md` §5) reduces human-review load without
+  (`docs/lab-architecture.md` §5) reduces human-review load without
   reducing TP recall beyond the pre-registered bound. "F0–F5" in this
   document always means that streaming funnel; the S0–S6 ladder of
   `docs/agent-metrics-and-experiments.md` is the experiment-stage ladder

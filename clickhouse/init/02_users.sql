@@ -51,7 +51,7 @@ ALTER USER IF EXISTS vector IDENTIFIED BY '${VECTOR_PASS}';
 GRANT INSERT ON security_logs.audit_events TO vector;
 GRANT INSERT ON security_logs.assets TO vector;
 
--- Range telemetry sinks (vector/range templates) write to these tables.
+-- Range telemetry sinks (central Vector) write to these tables.
 -- INSERT-only, least privilege: the shipper never reads.
 -- Reference tables range_allowed_flows / range_expected_sources are
 -- intentionally NOT granted to vector or any agent_* account — they are
@@ -60,6 +60,7 @@ GRANT INSERT ON security_logs.suricata_eve_events TO vector;
 GRANT INSERT ON security_logs.network_flows TO vector;
 GRANT INSERT ON security_logs.firewall_events TO vector;
 GRANT INSERT ON security_logs.http_access_events TO vector;
+GRANT INSERT ON security_logs.waf_events TO vector;
 GRANT INSERT ON security_logs.app_auth_events TO vector;
 GRANT INSERT ON security_logs.host_container_events TO vector;
 GRANT INSERT ON security_logs.source_heartbeats TO vector;

@@ -1,0 +1,27 @@
+# Sensor: firewall syslog -> envelope -> central Vector.
+#
+# Listens for RFC 3164/RFC 5424 syslog from range firewall devices and
+# forwards the raw message untouched; parsing into firewall_events happens
+# centrally. Deployed only on hosts that actually receive firewall syslog
+# (none of the default range groups).
+
+sources:
+  firewall_syslog:
+    type: syslog
+    address: 0.0.0.0:${FIREWALL_SYSLOG_PORT}
+    mode: udp
+
+transforms:
+  envelope_firewall:
+    type: remap
+    inputs: [firewall_syslog]
+    source: |
+      .raw = to_string(.message) ?? ""
+      del(.message)
+      .source = "firewall"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-fw-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

@@ -1,0 +1,9 @@
+# Managed by Ansible. Adds only the public lab root CA to an already-built
+# pinned ARTEX image. No provider credentials or CA private key are included.
+ARG BASE_IMAGE
+ARG BASE_USER=root
+FROM ${BASE_IMAGE}
+USER root
+COPY range-root-ca.crt /usr/local/share/ca-certificates/range-root-ca.crt
+RUN update-ca-certificates
+USER ${BASE_USER}

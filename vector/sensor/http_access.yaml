@@ -1,0 +1,25 @@
+# Sensor: nginx JSON access log -> envelope -> central Vector.
+#
+# Thin shipper: no parsing here; the central Vector parses each JSON line
+# into security_logs.http_access_events.
+
+sources:
+  http_access_file:
+    type: file
+    include: ["/var/log/nginx/access.json"]
+    ignore_checkpoints: false
+
+transforms:
+  envelope_http_access:
+    type: remap
+    inputs: [http_access_file]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "http_access"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-proxy-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = to_string(.file) ?? ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

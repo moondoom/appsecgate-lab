@@ -24,6 +24,14 @@
   hosts: attacker
   gather_facts: false
   tasks:
+    - name: Remove dynamic ARTEX task containers before a clean run
+      ansible.builtin.shell: |
+        ids=$(docker ps -aq --filter 'name=^/artex-worker-' --filter 'name=^/artex-egress-')
+        if [ -n "$ids" ]; then docker rm -f $ids; fi
+      register: artex_dynamic_cleanup
+      changed_when: artex_dynamic_cleanup.stdout != ""
+      when: range_run_action == "new"
+
     - name: Stop ARTEX and drop its state volumes (clean agent memory)
       community.docker.docker_compose_v2:
         project_src: "{{ artex_src_dir }}"

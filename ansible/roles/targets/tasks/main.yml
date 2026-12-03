@@ -36,6 +36,34 @@
   loop_control:
     label: "{{ item.key }}"
 
+- name: Create the WAF TLS directory readable by the nginx container
+  ansible.builtin.file:
+    path: /etc/range-tls
+    state: directory
+    owner: root
+    group: "101"
+    mode: "0750"
+
+- name: Deploy the WAF leaf certificate
+  ansible.builtin.copy:
+    content: "{{ hostvars['localhost']['range_waf_cert_pem'] }}"
+    dest: /etc/range-tls/waf-cert.pem
+    owner: root
+    group: "101"
+    mode: "0640"
+  no_log: true
+  notify: Recreate target fixtures
+
+- name: Deploy the WAF leaf private key
+  ansible.builtin.copy:
+    content: "{{ hostvars['localhost']['range_waf_key_pem'] }}"
+    dest: /etc/range-tls/waf-key.pem
+    owner: root
+    group: "101"
+    mode: "0640"
+  no_log: true
+  notify: Recreate target fixtures
+
 - name: Fixture stack directory
   ansible.builtin.file:
     path: "{{ target_fixture_dir }}"
@@ -68,11 +96,30 @@
     - access.json
     - access.log
     - error.log
+    - modsec_audit.log
 
 - name: Render the shared nginx JSON logging snippet
   ansible.builtin.template:
     src: nginx-json-logging.conf.j2
     dest: "{{ target_fixture_dir }}/nginx-json-logging.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recreate target fixtures
+
+- name: Render the balancer server conf (proxies :80 to the WAF)
+  ansible.builtin.template:
+    src: balancer-server.conf.j2
+    dest: "{{ target_fixture_dir }}/balancer-server.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recreate target fixtures
+
+- name: Render the WAF TLS server conf (443 ssl, proxies to the backend)
+  ansible.builtin.template:
+    src: waf-tls-server.conf.j2
+    dest: "{{ target_fixture_dir }}/waf-tls-server.conf"
     owner: root
     group: root
     mode: "0644"

@@ -1,0 +1,27 @@
+# Sensor: Suricata EVE JSON -> envelope -> central Vector.
+#
+# Thin shipper: no parsing here. The raw eve.json line is preserved verbatim
+# in `raw` together with the sensor identity and file path; the central
+# Vector parses and types it into security_logs.suricata_eve_events.
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
+
+sources:
+  suricata_eve_file:
+    type: file
+    include: ["/var/log/suricata/eve.json"]
+    ignore_checkpoints: false
+
+transforms:
+  envelope_suricata_eve:
+    type: remap
+    inputs: [suricata_eve_file]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "suricata_eve"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-sensor-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = to_string(.file) ?? ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

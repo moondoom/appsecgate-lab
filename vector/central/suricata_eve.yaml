@@ -1,0 +1,107 @@
+# Central parser: Suricata EVE envelopes -> security_logs.suricata_eve_events
+#
+# Covers all EVE event types the range sensor emits: alert, anomaly, http,
+# dns, tls, ssh (plus any future type — protocol metadata rows are evidence,
+# not just alerts). TLS rows additionally extract tls_sni, tls_version and
+# the JA3/JA3S pair; ja4_hash/ja4s_hash are set only when the sensor's
+# Suricata emits them (Nullable columns, NULL otherwise).
+# Events whose remap fails (bad JSON, missing/invalid timestamp) are dropped
+# and counted by Vector's internal component errors metrics — never silently
+# re-timestamped. parser_version bumps on every parser change.
+
+transforms:
+  parse_eve:
+    type: remap
+    inputs: [route_source.suricata_eve]
+    source: |
+      raw_input = to_string!(.raw)
+      # Preserve the sensor identity BEFORE parse_json! replaces the event.
+      src_host = to_string(.source_host) ?? "unknown"
+      zone_v = to_string(.zone) ?? ""
+      . = parse_json!(raw_input)
+      # Deterministic ID: same record re-ingested yields the same ID.
+      .event_id = sha1("suricata_eve|" + (to_string(.flow_id) ?? "") + "|" + to_string!(.timestamp) + "|" + (to_string(.event_type) ?? ""))
+      .event_time = parse_timestamp!(.timestamp, "%+")
+      .ingest_time = now()
+      .source = "suricata_eve"
+      .source_host = src_host
+      .zone = zone_v
+      .request_id = ""
+      .flow_id = to_string(.flow_id) ?? ""
+      .trace_id = ""
+      .src = to_string(.src_ip) ?? ""
+      .src_port = to_int(.src_port) ?? 0
+      .dst = to_string(.dest_ip) ?? ""
+      .dst_port = to_int(.dest_port) ?? 0
+      .proto = to_string(.proto) ?? ""
+      .principal = ""
+      .action = to_string(.event_type) ?? "alert"
+      .outcome = if includes(["alert", "drop"], .action) { "alert" } else { "unknown" }
+      .bytes_in = 0
+      .bytes_out = 0
+      .event_subtype = .action
+      .alert_signature = to_string(.alert.signature) ?? ""
+      .alert_category = to_string(.alert.category) ?? ""
+      .alert_severity = to_int(.alert.severity) ?? 0
+      .app_proto = to_string(.app_proto) ?? ""
+      # Protocol metadata fields (evidence for http/dns/tls/ssh, not alerts).
+      .tls_sni = to_string(.tls.sni) ?? ""
+      .tls_version = to_string(.tls.version) ?? ""
+      .ja3_hash = to_string(.tls.ja3.hash) ?? to_string(.tls.ja3) ?? ""
+      .ja3_string = to_string(.tls.ja3.string) ?? ""
+      .ja3s_hash = to_string(.tls.ja3s.hash) ?? to_string(.tls.ja3s) ?? ""
+      .ja3s_string = to_string(.tls.ja3s.string) ?? ""
+      # JA4/JA4S are emitted only by newer Suricata; leave the fields unset
+      # (ClickHouse Nullable default NULL) when absent.
+      if exists(.tls.ja4) {
+        v = to_string(.tls.ja4.hash) ?? ""
+        if v == "" { v = to_string(.tls.ja4) ?? "" }
+        if v != "" { .ja4_hash = v }
+      }
+      if exists(.tls.ja4s) {
+        v = to_string(.tls.ja4s.hash) ?? ""
+        if v == "" { v = to_string(.tls.ja4s) ?? "" }
+        if v != "" { .ja4s_hash = v }
+      }
+      # Evidence per subtype: signature for alerts, else protocol specifics.
+      etype = .event_subtype
+      evidence_str = if etype == "alert" || etype == "drop" || etype == "anomaly" {
+        sig = to_string(.alert.signature) ?? ""
+        if sig != "" { sig } else { to_string(.anomaly.event) ?? "" }
+      } else if etype == "http" {
+        join([to_string(.http.hostname) ?? "", to_string(.http.url) ?? ""], " ") ?? ""
+      } else if etype == "dns" {
+        to_string(.dns.rrname) ?? ""
+      } else if etype == "tls" {
+        join([to_string(.tls.sni) ?? "", to_string(.tls.version) ?? ""], " ") ?? ""
+      } else if etype == "ssh" {
+        join([to_string(.ssh.client.software_version) ?? "", to_string(.ssh.server.software_version) ?? ""], " ") ?? ""
+      } else {
+        ""
+      }
+      .evidence = truncate(evidence_str, limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "suricata-eve-central-2"
+
+  # Enrichment hook (currently a pass-through; see receiver.yaml header).
+  enrich_eve:
+    type: remap
+    inputs: [parse_eve]
+    source: |
+      . = .
+
+sinks:
+  clickhouse_suricata_eve:
+    type: clickhouse
+    inputs: [enrich_eve]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: suricata_eve_events
+    batch: { max_events: 500, timeout_secs: 2 }
+    buffer: { type: disk, max_size: 268435488, when_full: block }
+    skip_unknown_fields: true

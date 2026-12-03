@@ -18,3 +18,12 @@ detector_sync_paths:
   - vector
   - agent
   - rules
+
+# Central Vector: raw sensor envelopes arrive on :6000; parsing, filtering,
+# enrichment and batched ClickHouse writes happen only here.
+vector_mode: central
+vector_configs: "{{ vector_central_templates_all }}"
+vector_env:
+  CLICKHOUSE_HOST: "127.0.0.1"
+  VECTOR_CH_USER: vector
+  VECTOR_PARSER_VERSION: "central-2"

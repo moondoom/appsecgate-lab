@@ -1,30 +1,23 @@
-# Vector template: network/syslog inputs -> security_logs.firewall_events
+# Central parser: firewall syslog envelopes -> security_logs.firewall_events
 #
-# Listens for RFC 3164/RFC 5424 syslog from range firewall devices
-# (pseudonym range-fw-01). Environment placeholders (e.g.
-# ${FIREWALL_SYSLOG_PORT}) are substituted at deploy time; see README.md.
+# RFC 3164/5424 messages forwarded by a sensor-side syslog listener.
 # Records with an unparseable timestamp fail the remap and are dropped with
 # an error metric — no silent fallback to now().
-# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
-
-sources:
-  firewall_syslog:
-    type: syslog
-    address: 0.0.0.0:${FIREWALL_SYSLOG_PORT}
-    mode: udp
 
 transforms:
   parse_firewall:
     type: remap
-    inputs: [firewall_syslog]
+    inputs: [route_source.firewall]
     source: |
-      raw_input = to_string(.message) ?? ""
-      .event_id = sha1("firewall|" + raw_input + "|" + to_string!(.timestamp))
-      .event_time = parse_timestamp!(.timestamp, "%+")
+      raw_input = to_string(.raw) ?? ""
+      src_host = to_string(.source_host) ?? "unknown"
+      zone_v = to_string(.zone) ?? ""
+      .event_id = sha1("firewall|" + raw_input + "|" + to_string!(.source_ts))
+      .event_time = parse_timestamp!(.source_ts, "%+")
       .ingest_time = now()
       .source = "firewall"
-      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-fw-01"
-      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .source_host = src_host
+      .zone = zone_v
       .request_id = ""
       .flow_id = ""
       .trace_id = ""
@@ -45,12 +38,19 @@ transforms:
       .evidence = truncate(raw_input, limit: 200)
       .raw = raw_input
       .schema_version = "1"
-      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "firewall-syslog-1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "firewall-syslog-central-2"
+
+  # Enrichment hook (currently a pass-through; see receiver.yaml header).
+  enrich_firewall:
+    type: remap
+    inputs: [parse_firewall]
+    source: |
+      . = .
 
 sinks:
   clickhouse_firewall:
     type: clickhouse
-    inputs: [parse_firewall]
+    inputs: [enrich_firewall]
     endpoint: http://${CLICKHOUSE_HOST}:8123/
     auth:
       strategy: basic
@@ -58,4 +58,6 @@ sinks:
       password: ${VECTOR_CH_PASSWORD}
     database: security_logs
     table: firewall_events
+    batch: { max_events: 500, timeout_secs: 2 }
+    buffer: { type: disk, max_size: 268435488, when_full: block }
     skip_unknown_fields: true

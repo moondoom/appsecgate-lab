@@ -7,6 +7,12 @@
       vector_sha256 is empty. Pin the sha256 of the Vector
       {{ vector_version }} tarball in inventory/group_vars/all.yml.
 
+- name: Resolve per-mode paths (sensor on range hosts, central on lab-detector)
+  ansible.builtin.set_fact:
+    vector_service_name: "{{ 'vector-central' if vector_mode == 'central' else 'vector' }}"
+    vector_effective_config_dir: "{{ vector_central_config_dir if vector_mode == 'central' else vector_config_dir }}"
+    vector_effective_data_dir: "{{ vector_central_data_dir if vector_mode == 'central' else vector_data_dir }}"
+
 - name: Create the vector user
   ansible.builtin.user:
     name: "{{ vector_user }}"
@@ -14,6 +20,7 @@
     shell: /usr/sbin/nologin
     groups: "{{ vector_extra_groups }}"
     append: true
+  notify: Restart vector
 
 - name: Create Vector directories
   ansible.builtin.file:
@@ -24,9 +31,23 @@
     mode: "0750"
   loop:
     - { path: "{{ vector_install_dir }}", owner: root }
-    - { path: "{{ vector_config_dir }}", owner: root }
+    - { path: "{{ vector_effective_config_dir }}", owner: root }
     # Data dir is written by the service user (buffers, validate_tmp).
-    - { path: /var/lib/vector, owner: "{{ vector_user }}" }
+    - { path: "{{ vector_effective_data_dir }}", owner: "{{ vector_user }}" }
+
+- name: Check for an existing pinned Vector binary
+  ansible.builtin.stat:
+    path: "{{ vector_install_dir }}/bin/vector"
+  register: vector_binary
+
+- name: Ensure existing checkpoints and buffers are writable by the service user
+  ansible.builtin.file:
+    path: "{{ vector_effective_data_dir }}"
+    state: directory
+    owner: "{{ vector_user }}"
+    group: "{{ vector_user }}"
+    recurse: true
+  notify: Restart vector
 
 - name: Download the pinned Vector tarball (checksum-verified)
   ansible.builtin.get_url:
@@ -34,6 +55,8 @@
     dest: "/tmp/vector-{{ vector_version }}.tar.gz"
     checksum: "sha256:{{ vector_sha256 }}"
     mode: "0644"
+  register: vector_download
+  when: vector_force_install | default(false) or not vector_binary.stat.exists
 
 - name: Unpack the pinned Vector tarball
   ansible.builtin.unarchive:
@@ -44,26 +67,27 @@
       # Tarball entries carry a leading "./" component ("./vector-*/bin/..."),
       # so flattening to bin/, etc/ requires stripping two levels.
       - --strip-components=2
+  when: vector_force_install | default(false) or not vector_binary.stat.exists or (vector_download is defined and vector_download is changed)
   notify: Restart vector
 
-- name: Deploy the range shipper configs unchanged
+- name: Deploy the {{ vector_mode }} configs unchanged
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../vector/range/{{ item }}"
-    dest: "{{ vector_config_dir }}/{{ item }}"
+    src: "{{ playbook_dir }}/../../vector/{{ vector_mode }}/{{ item }}"
+    dest: "{{ vector_effective_config_dir }}/{{ item }}"
     owner: root
     group: "{{ vector_user }}"
     mode: "0640"
   loop: "{{ vector_configs }}"
   notify: Restart vector
 
-- name: Remove shipper configs no longer deployed on this host
+- name: Remove configs no longer deployed on this host
   ansible.builtin.file:
-    path: "{{ vector_config_dir }}/{{ item }}"
+    path: "{{ vector_effective_config_dir }}/{{ item }}"
     state: absent
   loop: "{{ vector_templates_all | difference(vector_configs) }}"
   notify: Restart vector
 
-- name: Grant the shipper read access to the flow spool (router only)
+- name: Grant the shipper read access to the flow spool (router sensor only)
   # /var/log/flow is created by the router role root-owned; the export cron
   # owns flows.json and chgrps it, but the directory itself must let the
   # shipper traverse (setgid keeps new files in the vector group).
@@ -73,13 +97,13 @@
     owner: root
     group: "{{ vector_user }}"
     mode: "2750"
-  when: "'router' in group_names"
+  when: vector_mode == 'sensor' and 'router' in group_names
   notify: Restart vector
 
-- name: Deploy the shipper environment file
+- name: Deploy the {{ vector_mode }} environment file
   ansible.builtin.template:
     src: vector.env.j2
-    dest: /etc/default/vector
+    dest: "/etc/default/{{ vector_service_name }}"
     owner: root
     group: "{{ vector_user }}"
     mode: "0640"
@@ -89,7 +113,7 @@
 - name: Deploy the Vector systemd unit
   ansible.builtin.template:
     src: vector.service.j2
-    dest: /etc/systemd/system/vector.service
+    dest: "/etc/systemd/system/{{ vector_service_name }}.service"
     owner: root
     group: root
     mode: "0644"
@@ -104,12 +128,12 @@
       - validate
       - --skip-healthchecks
       - --config-dir
-      - "{{ vector_config_dir }}"
+      - "{{ vector_effective_config_dir }}"
   environment: "{{ vector_env_combined }}"
   changed_when: false
 
 - name: Ensure Vector is enabled and running
   ansible.builtin.service:
-    name: vector
+    name: "{{ vector_service_name }}"
     state: started
     enabled: true

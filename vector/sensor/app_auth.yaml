@@ -1,0 +1,27 @@
+# Sensor: application/auth JSON events -> envelope -> central Vector.
+#
+# Generic template for apps/auth daemons that emit JSON lines; the central
+# Vector parses them into security_logs.app_auth_events. On the default
+# range targets the real auth emitters are sshd (auth_journald.yaml) and
+# auditd (auditd_execve.yaml); this stays a template for JSON emitters.
+
+sources:
+  app_auth_file:
+    type: file
+    include: ["/var/log/app/auth.json"]
+    ignore_checkpoints: false
+
+transforms:
+  envelope_app_auth:
+    type: remap
+    inputs: [app_auth_file]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "app_auth"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-app-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = to_string(.file) ?? ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

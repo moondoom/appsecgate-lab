@@ -18,12 +18,19 @@
       uv_sha256 is empty. Pin the sha256 of the uv {{ uv_version }} release
       tarball in inventory/group_vars/attacker.yml.
 
+- name: Check for an existing pinned uv binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/uv
+  register: uv_binary
+
 - name: Download the pinned uv release (checksum-verified)
   ansible.builtin.get_url:
     url: "{{ uv_download_url }}"
     dest: "/tmp/uv-{{ uv_version }}.tar.gz"
     checksum: "sha256:{{ uv_sha256 }}"
     mode: "0644"
+  register: uv_download
+  when: uv_force_install | default(false) or not uv_binary.stat.exists
 
 - name: Unpack the pinned uv release
   ansible.builtin.unarchive:
@@ -35,6 +42,7 @@
       - --wildcards
       - "*/uv"
       - "*/uvx"
+  when: uv_force_install | default(false) or not uv_binary.stat.exists or (uv_download is defined and uv_download is changed)
 
 - name: Refuse to run an unpinned journal image
   ansible.builtin.assert:
@@ -99,13 +107,22 @@
     mode: "0600"
   no_log: true
 
-- name: Publish Postgres for the detector's Grafana (attacker-vlan only)
-  ansible.builtin.template:
-    src: docker-compose.override.yml.j2
-    dest: "{{ artex_src_dir }}/docker-compose.override.yml"
+- name: Deploy the public range root CA for derived ARTEX images
+  ansible.builtin.copy:
+    content: "{{ hostvars['localhost']['range_root_ca_pem'] }}"
+    dest: "{{ artex_src_dir }}/range-root-ca.crt"
     owner: root
     group: root
-    mode: "0640"
+    mode: "0644"
+  no_log: true
+
+- name: Render the CA-aware ARTEX image Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.range-ca.j2
+    dest: "{{ artex_src_dir }}/Dockerfile.range-ca"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Check whether the pinned ARTEX images already exist
   ansible.builtin.command:
@@ -128,6 +145,8 @@
 - name: Build the pinned ARTEX images locally
   community.docker.docker_compose_v2:
     project_src: "{{ artex_src_dir }}"
+    files:
+      - docker-compose.yml
     profiles:
       - build-only
     build: always
@@ -139,6 +158,30 @@
     artex_local_images.results | selectattr('rc', 'ne', 0) | list | count > 0
   environment:
     "{{ { 'HTTPS_PROXY': artex_build_proxy, 'HTTP_PROXY': artex_build_proxy } if artex_build_proxy | length > 0 else {} }}"
+
+- name: Build CA-aware ARTEX images without changing the pinned source
+  community.docker.docker_image:
+    name: "{{ item.target }}"
+    source: build
+    build:
+      path: "{{ artex_src_dir }}"
+      dockerfile: Dockerfile.range-ca
+      args:
+        BASE_IMAGE: "{{ item.base }}"
+        BASE_USER: "{{ item.user }}"
+  loop:
+    - { base: "artex:local", target: "artex:range-ca", user: "root" }
+    - { base: "artex-runner:local", target: "artex-runner:range-ca", user: "root" }
+    - { base: "artex-worker:local", target: "artex-worker:range-ca", user: "10001:10001" }
+    - { base: "artex-egress-proxy:local", target: "artex-egress-proxy:range-ca", user: "10001:10001" }
+
+- name: Select CA-aware images and publish Postgres for read-only Grafana
+  ansible.builtin.template:
+    src: docker-compose.override.yml.j2
+    dest: "{{ artex_src_dir }}/docker-compose.override.yml"
+    owner: root
+    group: root
+    mode: "0640"
 
 - name: Run the ARTEX attacker stack
   community.docker.docker_compose_v2:

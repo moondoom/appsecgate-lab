@@ -1,0 +1,54 @@
+# Central Vector: receiver + per-source routing.
+#
+# Runs on lab-detector with vector_mode=central (own config dir
+# /etc/vector-central, data dir /var/lib/vector-central, unit
+# vector-central.service). Sensors forward raw-line envelopes here over the
+# native vector v2 protocol (port 6000) with end-to-end acknowledgements;
+# ALL parsing/filtering/enrichment/batching and ALL ClickHouse credentials
+# live on this host only.
+#
+# Envelope contract produced by the sensors (vector/sensor/*.yaml):
+#   .raw         original log line, untouched
+#   .source      routing key: suricata_eve | network_flow | firewall |
+#                http_access | app_auth | auth_journald | host_container |
+#                auditd_raw | waf | heartbeat
+#   .source_host sensor identity (preserved, never overwritten centrally)
+#   .zone        range zone (preserved; may be empty for multi-zone files)
+#   .file        source file path (flow zone is derived from it)
+#   .source_ts   source-side timestamp (journald / file read time)
+#   .sensor_time sensor ingest timestamp
+#
+# Enrichment stage: parsed events pass through the `enrich_*` no-op remap in
+# each parser file before the sink; that is the designated hook for future
+# lookup-table enrichment (Vector 0.51 `get_enrichment_table_record` against
+# a CSV/CH enrichment table). No enrichment is configured yet — the hook is
+# a pass-through so adding one never requires restructuring the pipeline.
+
+data_dir: /var/lib/vector-central
+
+sources:
+  central_receiver:
+    type: vector
+    address: 0.0.0.0:6000
+    version: "2"
+    # End-to-end acks are negotiated from the SINK side (sensor forward.yaml
+    # sets acknowledgements.enabled); source-level enabling is deprecated in
+    # Vector 0.51.
+
+transforms:
+  route_source:
+    type: route
+    inputs: [central_receiver]
+    route:
+      # Envelopes with an unknown/missing source fall to _unmatched and are
+      # dropped (counted in Vector metrics) — never guessed into a table.
+      suricata_eve: '.source == "suricata_eve"'
+      network_flow: '.source == "network_flow"'
+      firewall: '.source == "firewall"'
+      http_access: '.source == "http_access"'
+      app_auth: '.source == "app_auth"'
+      auth_journald: '.source == "auth_journald"'
+      host_container: '.source == "host_container"'
+      auditd_raw: '.source == "auditd_raw"'
+      waf: '.source == "waf"'
+      heartbeat: '.source == "heartbeat"'

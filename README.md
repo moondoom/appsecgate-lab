@@ -122,11 +122,16 @@ Default ports:
 
 ## Pentest range
 
-The deployed closed-loop detection range has three detailed normative
-specifications:
+The deployed closed-loop detection range has these normative specifications:
 
-- [System architecture](docs/system-architecture.md) — components, trust
-  boundaries, event contract, streaming funnel, and requirement traceability.
+- [System architecture](docs/system-architecture.md) — top-level map and
+  shared invariants, linking the two architecture contracts.
+- [Lab architecture](docs/lab-architecture.md) — components, trust
+  boundaries, two-tier telemetry data plane, event contract, streaming
+  funnel, and the SYS requirement registry.
+- [Experiment architecture](docs/experiment-architecture.md) — experiment
+  control plane: blinding, manifests, state reset vs knowledge carry-over,
+  scoring and adaptation.
 - [Detection coverage](docs/detection-coverage.md) — deterministic ATT&CK/ATLAS
   source-category, observable, and evidence model.
 - [Experiment protocol](docs/experiment-protocol.md) — blind runs, simulation,

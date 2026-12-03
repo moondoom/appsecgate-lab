@@ -1,0 +1,35 @@
+# Sensor forwarder: every envelope_* transform -> central Vector on
+# lab-detector (native vector v2 protocol, port 6000).
+#
+# Thin-sensor contract: sensors do NO parsing/filtering and hold NO
+# ClickHouse credentials; they only wrap raw lines in an envelope and
+# forward. All parsing/enrichment/batching-to-ClickHouse happens centrally.
+#
+# Durability: disk buffer under the vector data dir (/var/lib/vector) with
+# end-to-end acknowledgements (the central receiver has acknowledgements
+# enabled), so sensor restarts and central outages do not lose accepted
+# lines. Batches flush after ~2s to keep telemetry near-realtime.
+#
+# Required env: VECTOR_CENTRAL_ADDRESS, VECTOR_CENTRAL_PORT.
+
+# Enable end-to-end acknowledgements for all sinks that support them (the
+# vector v2 sink does, when the receiving source opts in).
+data_dir: /var/lib/vector
+
+acknowledgements:
+  enabled: true
+
+sinks:
+  central_forward:
+    type: vector
+    # Glob: every per-source envelope_* transform from the sibling files.
+    inputs: ["envelope_*"]
+    address: "${VECTOR_CENTRAL_ADDRESS}:${VECTOR_CENTRAL_PORT}"
+    version: "2"
+    buffer:
+      type: disk
+      max_size: 268435488 # Vector 0.51 minimum disk buffer (~256 MiB)
+      when_full: block
+    batch:
+      timeout_secs: 2
+      max_bytes: 1048576 # 1 MiB

@@ -4,7 +4,8 @@ Deterministic, dual-axis (MITRE ATT&CK + MITRE ATLAS) coverage model for the
 pentest-range experiment. This document is the **normative contract** for how
 coverage is defined, computed, and reported. It complements:
 
-- `docs/system-architecture.md` — component and data-flow architecture.
+- `docs/lab-architecture.md` — component and data-flow architecture (SYS
+  registry); `docs/system-architecture.md` is the top-level map.
 - `docs/experiment-protocol.md` — run registration, blinding, adaptation,
   and scoring procedure.
 - `docs/pentest-range-design.md` §3.4 — the four-level coverage idea this
@@ -104,7 +105,7 @@ the catalog.
 | `NETWORK_IDS` | Signature/protocol-anomaly alerts on transit traffic | Suricata eve-json (IDS mode) on `range-router` | `security_logs.suricata_eve_events` |
 | `DNS` | Query/response metadata: names, types, NXDOMAIN bursts | Suricata DNS protocol records on `range-router` | `security_logs.suricata_eve_events` where `event_subtype='dns'` |
 | `HTTP_ACCESS` | HTTP request/response metadata: method, path, status, UA, request IDs | nginx balancer/WAF access logs via Vector | `security_logs.http_access_events` |
-| `WAF` | Application-layer rule verdicts, anomaly scores, and block decisions on HTTP | ModSecurity CRS enforces policy, but its audit/verdict log is not shipped yet | **UNAVAILABLE as telemetry**; enforcement presence alone is not visibility |
+| `WAF` | Application-layer rule verdicts, anomaly scores, and block decisions on HTTP | ModSecurity CRS JSON audit log parsed by the central Vector into `security_logs.waf_events`; live HTTPS/CRS probes verified transaction IDs, rule IDs and derived HTTP-403 evidence | `security_logs.waf_events` — deployed and delivery-verified; technique coverage still requires ground-truth scoring |
 | `HOST_AUDIT` | Syscall-level host evidence: execve, file create, connects, container events | auditd on `target-a`/`target-b` via Vector | `security_logs.host_container_events` |
 | `AUTH` | Authentication/authorization outcomes per principal and service | sshd journal via Vector; app/sudo bindings may be added | `security_logs.app_auth_events` |
 | `APP_LOG` | Application-layer semantics: queries, business operations, errors | No application/DB log shipper is currently deployed | **UNAVAILABLE as telemetry**; HTTP access metadata is not a substitute |
@@ -188,7 +189,7 @@ ground-truth step ID. **Rule existence contributes nothing here** (COV-R-006).
 ### 5.3 Triage
 The atomic firing was routed, deduplicated, and surfaced to the
 operator/agent as an incident within the telemetry funnel (stages F0–F5 per
-`docs/system-architecture.md` §5 and `docs/agent-metrics-and-experiments.md`;
+`docs/lab-architecture.md` §5 and `docs/agent-metrics-and-experiments.md`;
 S6, next-window reuse, is an experiment-stage concept and not a telemetry
 funnel stage) without being dropped by the deterministic deflection layer.
 Evidence: incident ID with terminal funnel stage.
@@ -205,14 +206,15 @@ attacker's action plus a **defender-side** enforcement log row; ground-truth
 failure alone proves the block happened, not that the detector can see it).
 Detection of an attempt that succeeded is **not** prevention.
 
-Current deployment note (per `docs/system-architecture.md` OD-4 and §3 of
-this document): Suricata runs in IDS mode, the WAF audit/verdict log is not
-shipped, and no firewall syslog source is deployed — so **no
-enforcement-verdict telemetry category is available today**. An unexercised
-prevention level is `NOT_TESTED`; an executed blocked action recorded only in
-ground truth is `NOT_COVERED` with `reason: source_absent`. `COVERED`
-requires an enforcement telemetry path and an executed, evidence-linked
-blocked test.
+Current deployment note (per `docs/lab-architecture.md` OD-4 and §3 of
+this document): Suricata runs in IDS mode and no firewall syslog source is
+deployed. The WAF verdict telemetry path (central ModSecurity audit parser →
+`security_logs.waf_events`) is deployed and delivery-verified over HTTPS,
+including derived `inferred_http_403` evidence when the image omits a native
+intervention field. An unexercised prevention level is `NOT_TESTED`; an
+executed blocked action recorded only in ground truth is `NOT_COVERED` with
+`reason: source_absent`. `COVERED` requires an enforcement telemetry path
+and an executed, evidence-linked blocked test.
 
 ## 6. Status semantics (rigorous)
 
@@ -319,14 +321,16 @@ Unresolved ATLAS candidates use `technique_id: null` and
 until a pinned upstream catalog resolves them. They may still be reported as
 named range behaviors with an ATT&CK cross-reference where applicable.
 
-**Impact of currently `UNAVAILABLE` categories (§3).** `WAF`, `APP_LOG`, and
-`FIREWALL` telemetry is not deployed today. Per §9, an unavailable category
-is never silently removed from a technique's evidence expression; the
-consequences for the table above are:
+**Impact of currently `UNAVAILABLE` categories (§3).**
+`APP_LOG` and `FIREWALL` telemetry is not deployed today. `WAF` telemetry is
+deployed and delivery-verified, but per §9 an unavailable category is never
+silently removed from a technique's evidence expression; the consequences
+for the table above are:
 
-- Techniques #2 and #3 lose every evidence path that requires WAF verdicts
-  or app-log rows; their theoretical visibility rests on the remaining
-  paths (`HTTP_ACCESS`, `NETWORK_IDS`, `HOST_AUDIT`) only.
+- Techniques #2 and #3 have a WAF-verdict evidence path over `waf_events`
+  alongside `HTTP_ACCESS`, `NETWORK_IDS`, and `HOST_AUDIT`. Delivery
+  verification does not itself grant measured technique coverage: an
+  executed, evidence-linked ground-truth test is still required.
 - Technique #7's `bulk_data_access` detection category has no available
   evidence path at all (it is an `APP_LOG` semantic) — a declared
   theoretical gap until an app/DB log shipper is deployed; only
@@ -346,7 +350,7 @@ pre-registered scope decision.
 ### 8.1 Canary evidence (SC-06)
 
 Deployment status: canary tokens are a deferred capability
-(`docs/system-architecture.md` OD-1, "source first, canaries later"). This
+(`docs/lab-architecture.md` OD-1, "source first, canaries later"). This
 section is the normative contract for when they are deployed; until then
 every canary-based status is `NOT_TESTED`, never `COVERED`.
 

@@ -88,10 +88,21 @@ The ARTEX image builds only when absent or when `artex_force_build=true`.
   recorded planning rate; `reset_duration=87600h` makes it effectively
   non-resetting. A config or env change must recreate, not restart, the
   container. Provider secrets never leave `egress-proxy`.
-- **Vector:** ClickHouse credentials belong in the structured `auth` block;
-  credentials in endpoint query parameters are silently ignored. NetFlow is
-  streamed by pinned GoFlow2 collectors because Vector 0.51 has no NetFlow
-  source. Suricata emits only alerts, anomalies, HTTP, and DNS records.
+- **Vector:** sensors only wrap raw records and forward them over native
+  Vector v2 to `lab-detector:6000`; they hold no ClickHouse credentials.
+  Central Vector on the detector parses, filters, enriches and writes small
+  batches to ClickHouse with disk buffers and acknowledgements. ClickHouse
+  credentials belong in its structured `auth` block; credentials in endpoint
+  query parameters are silently ignored. NetFlow is streamed by pinned
+  GoFlow2 collectors because Vector 0.51 has no NetFlow source. Suricata
+  emits alerts, anomalies, HTTP, DNS, TLS/JA3/JA3S/JA4 and SSH records;
+  Suricata is pinned to 8.0.8 from the official OISF major-series PPA.
+- **TLS and WAF:** the controller generates a lab-only CA in gitignored
+  `ansible/.runtime/pki`. Its private key stays there; targets receive only a
+  leaf key and ARTEX derived images receive only the public root CA. WAF
+  terminates HTTPS on 443, balancer accepts HTTP on 80, and application/DB
+  ports are internal-only. ModSecurity JSON audit records become
+  `security_logs.waf_events` through the central Vector.
 - **auditd:** do not use `auditctl -R` as an Ansible validate command: it loads
   rules into the kernel and breaks idempotency. Vector drops known sshd and
   loopback healthcheck noise plus sessionless ancillary records, while keeping

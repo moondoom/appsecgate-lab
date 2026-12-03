@@ -1,0 +1,26 @@
+# Sensor: GoFlow2 NetFlow JSONL -> envelope -> central Vector.
+#
+# One GoFlow2 collector per range interface appends /var/log/flow/<zone>.jsonl;
+# the file path is preserved in the envelope so the central parser can derive
+# the zone from the file name. No parsing on the sensor.
+
+sources:
+  flow_file:
+    type: file
+    include: ["/var/log/flow/*.jsonl"]
+    ignore_checkpoints: false
+
+transforms:
+  envelope_network_flow:
+    type: remap
+    inputs: [flow_file]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "network_flow"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-flow-col-01"
+      .zone = get_env_var("VECTOR_SOURCE_ZONE") ?? ""
+      .file = to_string(.file) ?? ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

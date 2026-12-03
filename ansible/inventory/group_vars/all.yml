@@ -46,15 +46,31 @@ vector_download_url: "https://github.com/vectordotdev/vector/releases/download/v
 vector_sha256: "20389a8baf8873766e3c0190f459443b31be14fe2eb90c1033bf3ce062c935c3"
 
 vector_install_dir: /opt/vector
-vector_config_dir: /etc/vector
 vector_user: vector
 
-# Every range shipper template in vector/range/; groups deploy a subset via
+# Central/sensor split (see vector/README.md). Sensors on range hosts run
+# thin shippers (raw envelope -> lab-detector:6000) and hold no ClickHouse
+# credentials; the central Vector on lab-detector does all parsing and owns
+# the only ClickHouse sinks. detector.yml sets vector_mode: central plus
+# vector_configs / vector_env from the central lists below.
+vector_mode: sensor
+vector_config_dir: /etc/vector
+vector_data_dir: /var/lib/vector
+vector_central_config_dir: /etc/vector-central
+vector_central_data_dir: /var/lib/vector-central
+# Native vector v2 receiver port on lab-detector.
+vector_central_port: 6000
+
+# Every sensor config in vector/sensor/; range groups deploy a subset via
 # their vector_configs list, and the role removes anything not listed.
-vector_templates_all:
+# forward.yaml (disk-buffered, acked sink to the central receiver) is
+# mandatory on every sensor.
+vector_sensor_templates_all:
+  - forward.yaml
   - suricata_eve.yaml
   - firewall_syslog.yaml
   - http_access.yaml
+  - modsec_audit.yaml
   - flow_logs.yaml
   - app_auth.yaml
   - host_container.yaml
@@ -62,11 +78,30 @@ vector_templates_all:
   - auth_journald.yaml
   - heartbeats.yaml
 
+# Every central config in vector/central/ (receiver + parsers + sinks).
+# Deployed only on lab-detector (vector_mode: central).
+vector_central_templates_all:
+  - receiver.yaml
+  - suricata_eve.yaml
+  - firewall_syslog.yaml
+  - http_access.yaml
+  - modsec_waf.yaml
+  - flow_logs.yaml
+  - app_auth.yaml
+  - host_container.yaml
+  - auditd_execve.yaml
+  - auth_journald.yaml
+  - heartbeats.yaml
+
+vector_templates_all: "{{ vector_sensor_templates_all + vector_central_templates_all }}"
+
 # Extra groups for the shipper user (log read access), per-group override.
 vector_extra_groups: []
 
-# vector_ch_password is defined in the gitignored ansible/secrets.yml.
-vector_env_combined: "{{ vector_env | combine({'VECTOR_CH_PASSWORD': vector_ch_password}) }}"
+# vector_ch_password is defined in the gitignored ansible/secrets.yml and is
+# merged into the environment ONLY in central mode — sensor env files never
+# carry ClickHouse credentials.
+vector_env_combined: "{{ vector_env | combine({'VECTOR_CH_PASSWORD': vector_ch_password}) if vector_mode == 'central' else vector_env }}"
 
 # Default gateway / DNS resolver per isolated segment: the router's address
 # on that segment. Interface order matches router_range_ifaces (Terraform NIC

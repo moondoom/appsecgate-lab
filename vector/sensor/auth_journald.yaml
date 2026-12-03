@@ -1,0 +1,26 @@
+# Sensor: sshd journal -> envelope -> central Vector.
+#
+# Reads the systemd journal for the ssh unit and forwards the raw journal
+# message plus the journal timestamp (preserved as `source_ts`); auth-result
+# filtering and parsing happen centrally. The shipper user must be in the
+# systemd-journal group (handled by the vector_shipper role).
+
+sources:
+  sshd_journal:
+    type: journald
+    include_units: ["ssh.service", "sshd.service"]
+
+transforms:
+  envelope_auth_journald:
+    type: remap
+    inputs: [sshd_journal]
+    source: |
+      .raw = to_string!(.message)
+      del(.message)
+      .source = "auth_journald"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-app-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .file = ""
+      .source_ts = .timestamp
+      del(.timestamp)
+      .sensor_time = now()

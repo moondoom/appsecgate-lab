@@ -31,14 +31,24 @@
   roles:
     - docker_host
 
+- name: Lab-only CA and WAF leaf certificate on the controller
+  hosts: localhost
+  gather_facts: false
+  become: false
+  tags: [tls, attacker, targets]
+  vars:
+    range_pki_dir: "{{ playbook_dir }}/../.runtime/pki"
+  roles:
+    - tls_material
+
 - name: Detector stack
   hosts: detector
   tags: [detector]
   roles:
     - detector
 
-- name: Vector shippers on the router and targets
-  hosts: router:targets
+- name: Central Vector on the detector and raw shippers on router/targets
+  hosts: router:targets:detector
   tags: [vector]
   roles:
     - vector_shipper

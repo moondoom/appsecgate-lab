@@ -1,5 +1,11 @@
 -- Pentest-range telemetry: raw source tables and a normalized projection.
 --
+-- Ingest path: thin Vector sensors on range hosts forward raw log lines
+-- (envelope: raw + source + source_host + zone + file path + journal
+-- timestamp) to the central Vector on lab-detector (native vector v2
+-- protocol, :6000); the central Vector parses, filters, reduces and writes
+-- here. Sensors hold no ClickHouse credentials.
+--
 -- Each raw table keeps the full original record in `raw` (JSON line or raw
 -- syslog/access text) plus typed fields needed by the detection contract.
 -- The view `security_logs.range_events` is the normalized projection the
@@ -47,6 +53,14 @@ CREATE TABLE IF NOT EXISTS security_logs.suricata_eve_events (
     alert_category  LowCardinality(String) DEFAULT '',
     alert_severity  UInt8 DEFAULT 0,          -- Suricata severity, 1 = highest
     app_proto       LowCardinality(String) DEFAULT '',
+    tls_sni         String DEFAULT '',        -- TLS client SNI (tls.sni)
+    tls_version     LowCardinality(String) DEFAULT '',  -- negotiated TLS version
+    ja3_hash        String DEFAULT '',        -- TLS client JA3 MD5 (tls.ja3.hash)
+    ja3_string      String DEFAULT '',        -- TLS client JA3 full string
+    ja3s_hash       String DEFAULT '',        -- TLS server JA3S MD5 (tls.ja3s.hash)
+    ja3s_string     String DEFAULT '',        -- TLS server JA3S full string
+    ja4_hash        Nullable(String),         -- future: TLS client JA4 (NULL when the sensor Suricata does not emit it)
+    ja4s_hash       Nullable(String),         -- future: TLS server JA4S
     raw             String,                   -- original EVE JSON line
     schema_version  LowCardinality(String) DEFAULT '1',
     parser_version  LowCardinality(String) DEFAULT ''
@@ -54,6 +68,16 @@ CREATE TABLE IF NOT EXISTS security_logs.suricata_eve_events (
 PARTITION BY toYYYYMM(event_time)
 ORDER BY (source_host, event_time, event_id)
 TTL event_time + INTERVAL 90 DAY;
+
+-- Live-database migrations; CREATE IF NOT EXISTS does not add new columns.
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS tls_sni String DEFAULT '';
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS tls_version LowCardinality(String) DEFAULT '';
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS ja3_hash String DEFAULT '';
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS ja3_string String DEFAULT '';
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS ja3s_hash String DEFAULT '';
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS ja3s_string String DEFAULT '';
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS ja4_hash Nullable(String);
+ALTER TABLE security_logs.suricata_eve_events ADD COLUMN IF NOT EXISTS ja4s_hash Nullable(String);
 
 -- Network flows (unidirectional flow records, e.g. from a flow exporter
 -- written as JSON lines by an external collector)
@@ -221,6 +245,45 @@ PARTITION BY toYYYYMM(event_time)
 ORDER BY (source_host, event_time, event_id)
 TTL event_time + INTERVAL 90 DAY;
 
+-- WAF events (ModSecurity JSON audit log, parsed on the central Vector)
+CREATE TABLE IF NOT EXISTS security_logs.waf_events (
+    event_id        String,                 -- "waf-<transaction_id>" or content hash
+    event_time      DateTime64(3, 'UTC'),
+    ingest_time     DateTime64(3, 'UTC') DEFAULT now64(3),
+    source          LowCardinality(String) DEFAULT 'waf',
+    source_host     LowCardinality(String),
+    zone            LowCardinality(String) DEFAULT '',
+    request_id      String DEFAULT '',
+    flow_id         String DEFAULT '',
+    trace_id        String DEFAULT '',
+    src             String DEFAULT '',      -- transaction.client_ip
+    src_port        UInt32 DEFAULT 0,
+    dst             String DEFAULT '',      -- transaction.host_ip
+    dst_port        UInt32 DEFAULT 0,
+    proto           LowCardinality(String) DEFAULT 'tcp',
+    principal       String DEFAULT '',
+    action          LowCardinality(String), -- blocked / detected / pass (from audit_data.action)
+    outcome         LowCardinality(String), -- alert (blocked) / success (pass)
+    bytes_in        UInt64 DEFAULT 0,
+    bytes_out       UInt64 DEFAULT 0,
+    evidence        String DEFAULT '',      -- first matched rule message, truncated
+    transaction_id  String DEFAULT '',      -- ModSecurity transaction_id / unique_id
+    rule_ids        Array(String) DEFAULT [], -- matched CRS/ModSecurity rule IDs
+    message         String DEFAULT '',      -- first rule message
+    anomaly_score   Float64 DEFAULT 0,      -- only when the audit record carries one
+    intervention    String DEFAULT '',      -- audit_data.action (e.g. "Blocked"), empty if absent
+    method          LowCardinality(String) DEFAULT '',
+    path            String DEFAULT '',
+    status_code     UInt16 DEFAULT 0,
+    user_agent      String DEFAULT '',
+    raw             String,                 -- original audit log JSON line
+    schema_version  LowCardinality(String) DEFAULT '1',
+    parser_version  LowCardinality(String) DEFAULT ''
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(event_time)
+ORDER BY (source_host, event_time, event_id)
+TTL event_time + INTERVAL 90 DAY;
+
 -- Source health: one row per shipper heartbeat (vector itself, external
 -- collectors, exporter agents). Used by rule 18_source_silence to detect
 -- silent/dead telemetry sources; never infer absence of attacks from silence.
@@ -273,7 +336,7 @@ ORDER BY (source, source_host);
 
 -- Normalized projection over all event tables. Raw tables keep the full
 -- record; this view exposes the common detection contract.
-CREATE VIEW IF NOT EXISTS security_logs.range_events AS
+CREATE OR REPLACE VIEW security_logs.range_events AS
 SELECT
     event_id, event_time, ingest_time, source, source_host, zone,
     request_id, flow_id, trace_id,
@@ -332,4 +395,14 @@ SELECT
     bytes_in, bytes_out, evidence,
     'host_container_events' AS raw_table,
     schema_version, parser_version
-FROM security_logs.host_container_events;
+FROM security_logs.host_container_events
+UNION ALL
+SELECT
+    event_id, event_time, ingest_time, source, source_host, zone,
+    request_id, flow_id, trace_id,
+    src, src_port, dst, dst_port, proto,
+    principal, action, outcome,
+    bytes_in, bytes_out, evidence,
+    'waf_events' AS raw_table,
+    schema_version, parser_version
+FROM security_logs.waf_events;

@@ -3,7 +3,15 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
+- name: Reset a previous Vector start-limit failure
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - reset-failed
+      - "{{ vector_service_name }}"
+  changed_when: false
+
 - name: Restart vector
   ansible.builtin.service:
-    name: vector
+    name: "{{ vector_service_name }}"
     state: restarted

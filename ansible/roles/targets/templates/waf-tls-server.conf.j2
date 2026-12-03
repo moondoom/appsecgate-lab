@@ -1,0 +1,25 @@
+# Managed by Ansible (role targets). TLS front for the ModSecurity CRS
+# container. Mounted into /etc/nginx/conf.d/ so the image entrypoint does
+# NOT envsubst it; with SSL unset the image creates no 443 listener of its
+# own, so this is the only default TLS server.
+# Certificates are provided by the range orchestrator (no CA generation
+# here); the SAN covers `waf` and the target addresses.
+server {
+    listen 443 ssl;
+    server_name _;
+
+    ssl_certificate     /etc/range-tls/waf-cert.pem;
+    ssl_certificate_key /etc/range-tls/waf-key.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # CRS image conventions: BACKEND points at the internal fixture target
+    # (http://juice_shop:3000) and the image enables ModSecurity+CRS at
+    # http level, so this server only terminates TLS and proxies.
+    location / {
+        proxy_pass http://juice_shop:3000;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

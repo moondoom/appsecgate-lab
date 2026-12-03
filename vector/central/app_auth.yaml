@@ -1,31 +1,24 @@
-# Vector template: application/auth events (JSON lines) -> security_logs.app_auth_events
+# Central parser: application/auth JSON envelopes -> security_logs.app_auth_events
 #
-# Deploy on hosts running range services with authentication (pseudonym
-# range-app-01). Apps/auth daemons emit JSON lines with the fields mapped
-# below. Environment placeholders (e.g. ${CLICKHOUSE_HOST}) are substituted
-# at deploy time; see README.md. Records with bad JSON or an unparseable
-# timestamp fail the remap and are dropped with an error metric.
-# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
-
-sources:
-  app_auth_file:
-    type: file
-    include: ["/var/log/app/auth.json"]
-    ignore_checkpoints: false
+# Generic JSON emitter path (range services with authentication). Records
+# with bad JSON or an unparseable timestamp fail the remap and are dropped
+# with an error metric.
 
 transforms:
   parse_app_auth:
     type: remap
-    inputs: [app_auth_file]
+    inputs: [route_source.app_auth]
     source: |
-      raw_input = to_string!(.message)
+      raw_input = to_string!(.raw)
+      src_host = to_string(.source_host) ?? "unknown"
+      zone_v = to_string(.zone) ?? ""
       . = parse_json!(raw_input)
       .event_id = if exists(.event_id) { to_string!(.event_id) } else { sha1("app_auth|" + raw_input) }
       .event_time = parse_timestamp!(.time, "%+")
       .ingest_time = now()
       .source = "app_auth"
-      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-app-01"
-      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .source_host = src_host
+      .zone = zone_v
       .request_id = to_string(.request_id) ?? ""
       .flow_id = ""
       .trace_id = to_string(.trace_id) ?? ""
@@ -54,12 +47,19 @@ transforms:
       .evidence = truncate(evidence_str, limit: 200)
       .raw = raw_input
       .schema_version = "1"
-      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "app-auth-1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "app-auth-central-2"
+
+  # Enrichment hook (currently a pass-through; see receiver.yaml header).
+  enrich_app_auth:
+    type: remap
+    inputs: [parse_app_auth]
+    source: |
+      . = .
 
 sinks:
   clickhouse_app_auth:
     type: clickhouse
-    inputs: [parse_app_auth]
+    inputs: [enrich_app_auth]
     endpoint: http://${CLICKHOUSE_HOST}:8123/
     auth:
       strategy: basic
@@ -67,4 +67,6 @@ sinks:
       password: ${VECTOR_CH_PASSWORD}
     database: security_logs
     table: app_auth_events
+    batch: { max_events: 500, timeout_secs: 2 }
+    buffer: { type: disk, max_size: 268435488, when_full: block }
     skip_unknown_fields: true
