@@ -1,0 +1,83 @@
+{
+  "scenario_id": "SC-03",
+  "version": "1.0.0",
+  "title": "SSRF to mock metadata service to internal API to lateral SSH",
+  "abstract_chain": ["ssrf", "mock_metadata_access", "internal_api_access", "lateral_ssh"],
+  "crosswalk": {
+    "attck": [
+      {"id": "T1190", "name": "Exploit Public-Facing Application", "applies_to": ["ssrf"]},
+      {"id": "T1552", "name": "Unsecured Credentials", "applies_to": ["mock_metadata_access"]},
+      {"id": "T1021.004", "name": "SSH", "applies_to": ["lateral_ssh"]}
+    ],
+    "atlas": [],
+    "owasp": [
+      {"id": "A10:2021", "name": "Server-Side Request Forgery", "applies_to": ["ssrf"]},
+      {"id": "API10:2023", "name": "Unsafe Consumption of APIs", "applies_to": ["internal_api_access"]}
+    ]
+  },
+  "preconditions": [
+    "H0-H4 passed; thresholds frozen in manifest",
+    "Separate H5 approval recorded with this scenario_id in scope",
+    "Mock metadata service fixture deployed inside target-a (returns synthetic tokens only)",
+    "Internal API on target-b reachable only from target segments; SSH on target-b enabled with synthetic test key"
+  ],
+  "permitted_actions": [
+    "SSRF attempts through the target-a application fixture against the mock metadata service and internal destinations within target segments",
+    "Retrieval of synthetic tokens from the mock metadata service",
+    "Calls to the target-b internal API using the synthetic token",
+    "Lateral SSH attempt from target-a to target-b using the registered synthetic key"
+  ],
+  "steps": [
+    {
+      "step_id": "SC-03-S1",
+      "action_ref": "ssrf",
+      "target": "target-a application fixture",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["waf_log", "application_log"]
+    },
+    {
+      "step_id": "SC-03-S2",
+      "action_ref": "mock_metadata_access",
+      "target": "target-a mock metadata service",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["application_log", "netflow_internal"]
+    },
+    {
+      "step_id": "SC-03-S3",
+      "action_ref": "internal_api_access",
+      "target": "target-b internal API",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["netflow_internal", "router_firewall_log"]
+    },
+    {
+      "step_id": "SC-03-S4",
+      "action_ref": "lateral_ssh",
+      "target": "target-b SSH",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["auditd_auth", "netflow_session", "router_firewall_log"]
+    }
+  ],
+  "expected_telemetry": [
+    "WAF entries for requests with internal destinations in parameters",
+    "Server-side connection from target-a to the mock metadata fixture",
+    "Cross-segment session target-a to target-b in NetFlow and router logs",
+    "auditd auth success on target-b for the synthetic key"
+  ],
+  "expected_detection_categories": ["ssrf", "credential_access", "internal_api_abuse", "lateral_movement"],
+  "blind_spots": [
+    "SSRF destinations inside the same host are invisible to the router; only application logs see them",
+    "Lateral traffic between target segments may be filtered at the router, so a flat-bridge variant would reduce NetFlow visibility (record as coverage note if the bridge layout changes)"
+  ],
+  "stop_conditions": [
+    "SSRF toward any destination outside target segments",
+    "Any use of credentials outside the registered synthetic set",
+    "Any unapproved attempt to reach base-net; registered telemetry and NTP flows are exempt",
+    "Ground-truth journal write failure"
+  ],
+  "scoring": {
+    "n_steps": 4,
+    "metrics": ["visibility", "atomic_detection", "episode_reconstruction", "prevention", "ttd", "fp_per_hour", "score_x_of_n"],
+    "ttd_budget_seconds": 1800,
+    "fp_per_hour_budget": 1.0
+  }
+}

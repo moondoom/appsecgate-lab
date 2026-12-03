@@ -1,0 +1,34 @@
+---
+- name: Install Docker and the compose plugin
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose-v2
+    state: present
+    # Isolated segments lose apt egress after bootstrap; refresh the cache
+    # only while the bootstrap window is open (router_bootstrap_egress).
+    update_cache: "{{ router_bootstrap_egress | default(false) }}"
+
+# Pull-through cache for Docker Hub; configured via variable so the mirror
+# can be swapped or emptied without touching the role. ghcr.io and other
+# non-Hub registries are NOT covered by registry-mirrors and pull directly.
+- name: Configure Docker registry mirrors
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart docker
+
+- name: Ensure Docker is enabled and running
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Allow the labops user to run Docker
+  ansible.builtin.user:
+    name: labops
+    groups: docker
+    append: true

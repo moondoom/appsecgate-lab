@@ -1,0 +1,33 @@
+---
+# egress-proxy: Bifrost gateway container, pinned version+digest.
+# The digest pins the exact manifest; empty digest fails fast — never
+# deploy an unpinned image.
+bifrost_image: "ghcr.io/maximhq/bifrost"
+bifrost_image_tag: "v2.7.0"
+bifrost_image_digest: "sha256:5d36913face05d0c55119846fd4bba12f1f7f973b8db40a9df8ff606aad01bfc"
+bifrost_listen_port: 8080
+
+# Config directory mounted into the container at /app/data. config.json holds
+# only env references; real credentials live in bifrost.env (0600), rendered
+# from the gitignored ansible/secrets.yml:
+#   bifrost_provider_credentials: { name, base_url, api_key }
+#   bifrost_encryption_key: 32-byte key (BIFROST_ENCRYPTION_KEY)
+#   artex_llm_virtual_key: the attacker virtual key (ARTEX_VIRTUAL_KEY)
+bifrost_config_dir: /etc/bifrost
+
+# Attacker hard budget. Bifrost budgets are in USD and its pricing catalog
+# does not know the custom provider, so the ProxyAPI tariffs (RUB per 1M
+# tokens, VAT incl.) are converted at a fixed planning rate. ~100 RUB cap,
+# no reset — the experiment stops when the budget is spent.
+bifrost_fx_rub_per_usd: 90
+bifrost_attacker_budget_rub: 100
+# Attacker model on the custom provider (ProxyAPI model id).
+bifrost_attacker_model: "deepseek/deepseek-v4.1-flash"
+bifrost_attacker_input_rub_per_mtok: 26.07
+bifrost_attacker_output_rub_per_mtok: 100.25
+
+# Minimal ufw policy: SSH from base-net only, bifrost port from
+# attacker-vlan via the router, everything else denied.
+egress_ufw_allowed_tcp:
+  - { port: 22, comment: "ssh from base-net" }
+  - { port: "{{ bifrost_listen_port }}", comment: "bifrost from attacker-vlan" }

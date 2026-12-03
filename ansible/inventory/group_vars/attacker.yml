@@ -1,0 +1,53 @@
+---
+# attacker-host: Python 3.12 toolchain + pinned uv + ground-truth journal.
+
+# Pinned uv release. Checksum is required — empty fails fast.
+uv_version: "0.5.11"
+uv_arch: x86_64-unknown-linux-gnu
+uv_download_url: "https://github.com/astral-sh/uv/releases/download/{{ uv_version }}/uv-{{ uv_arch }}.tar.gz"
+uv_sha256: "14411de26cdea5f5139fafaf2b675b1c633e744dd49c6d6a9fc8817ec065158b"
+
+# Ground-truth ClickHouse journal container (hidden from the detector):
+# capped ~1.5 GB RAM, short raw retention, no analytics.
+attacker_journal_image: "clickhouse/clickhouse-server"
+attacker_journal_image_digest: "sha256:1ffa82edee000a42c09313bd9f1293d94c570aee74babc1b3ca9983a35fa597b"
+attacker_journal_memory: "1536m"
+attacker_journal_retention_days: 7
+attacker_journal_data_dir: /var/lib/attacker-journal
+
+# ARTEX attacker stack (BaaRai fork, AGPLv3). The source checkout is
+# pre-staged by the operator (rsync) into artex_src_dir — attacker-vlan has
+# no external egress, so the role never clones from the internet and fails
+# fast if the checkout is missing or not at the pinned commit.
+# Pinned: tag v0.7.1 (2026-12-01). Bump deliberately; record the new pin in
+# the run manifest.
+artex_src_dir: /opt/artex/src
+# Rebuild ARTEX images even when present. Requires the bootstrap egress
+# window (registry mirror access); leave false for closed-egress runs.
+artex_force_build: false
+artex_ref: "v0.7.1"
+artex_commit: "6479ed70f339057118e32b93df238850eed658b7"
+
+# LLM egress: only via the Bifrost egress-proxy with a virtual key (from
+# ansible/secrets.yml). Empty base URL fails fast — direct provider access
+# from attacker-vlan is forbidden by the range design.
+artex_llm_base_url: "http://{{ hostvars['egress-proxy']['ansible_host'] }}:8080/v1"
+artex_llm_private_endpoints: "{{ hostvars['egress-proxy']['ansible_host'] }}:8080"
+# <bifrost provider name>/<provider model id>; the provider name must match
+# bifrost_provider_credentials.name in the gitignored ansible/secrets.yml.
+artex_llm_model: "provider1/deepseek/deepseek-v4.1-flash"
+
+# Image build happens on the host (Go modules + npm need network): the
+# operator either runs the build during a temporary egress window or sets
+# artex_build_proxy to a Bifrost HTTP proxy endpoint.
+artex_build_proxy: ""
+
+# Runtime knobs: no self-update (upstream channel is dead), default noise
+# profile, UI bound to loopback only (operator reaches it over SSH forward).
+artex_update_check: "0"
+artex_noise_profile: "off"
+# Per-task hard caps: forced wrap-up near the limit; a worker is not started
+# when the remaining budget cannot cover it (see ARTEX README "Budgets").
+artex_task_budget_tokens: "150000"
+artex_task_budget_turns: "40"
+artex_bind_addr: "127.0.0.1"

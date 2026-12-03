@@ -1,0 +1,48 @@
+# Documentation-only example values (RFC 5737 TEST-NET ranges). YC subnets in
+# practice use private ranges; these placeholders deliberately avoid real
+# infrastructure values. Copy to terraform.tfvars (gitignored) and adjust.
+
+yc_token  = "AQAAA...replace-me"
+cloud_id  = "b1gexamplecloudid"
+folder_id = "b1gexamplefolderid"
+zone      = "ru-central1-a"
+
+subnets = {
+  base_net      = "198.51.100.0/25"
+  attacker_vlan = "203.0.113.0/24"
+  target_a_vlan = "192.0.2.0/25"
+  target_b_vlan = "198.51.100.128/25"
+}
+
+host_ipv4 = {
+  lab_detector  = "198.51.100.10"
+  egress_proxy  = "198.51.100.11"
+  attacker_host = "203.0.113.10"
+  target_a      = "192.0.2.10"
+  target_b      = "198.51.100.133"
+  router = {
+    base_net      = "198.51.100.1"
+    attacker_vlan = "203.0.113.1"
+    target_a_vlan = "192.0.2.1"
+    target_b_vlan = "198.51.100.129"
+  }
+}
+
+ntp_cidr = "198.51.100.1/32"
+
+lab_detector_data_disk_gb = null
+
+# Approved external API egress for egress-proxy (bifrost). Security groups are
+# CIDR-based; FQDN filtering is enforced by bifrost itself. The CIDRs below
+# are RFC 5737 documentation placeholders, not real provider endpoints.
+approved_api_egress = [
+  {
+    description = "Example approved LLM API endpoint"
+    cidrs       = ["192.0.2.128/28"]
+    ports       = [443]
+  },
+]
+
+ssh_public_keys = [
+  "ssh-ed25519 AAAA...replace-me lab-key",
+]

@@ -1,0 +1,80 @@
+# Vector template: GoFlow2 NetFlow JSON lines -> security_logs.network_flows
+#
+# Vector has no native NetFlow/IPFIX collector, so GoFlow2 (pinned binary on
+# the router) streams NetFlow v9 as JSON lines: one collector per range zone,
+# each appending /var/log/flow/<zone>.jsonl via systemd StandardOutput.
+# Environment placeholders (e.g. ${CLICKHOUSE_HOST}) are substituted at
+# deploy time; see README.md. Records with bad JSON or an unparseable
+# timestamp fail the remap and are dropped with an error metric.
+# VECTOR_SOURCE_ZONE is required (fallback when the file name has no zone).
+
+sources:
+  flow_file:
+    type: file
+    include: ["/var/log/flow/*.jsonl"]
+    ignore_checkpoints: false
+
+transforms:
+  parse_flow:
+    type: remap
+    inputs: [flow_file]
+    source: |
+      raw_input = to_string!(.message)
+      # Capture the file source's path BEFORE parse_json! replaces the event.
+      file_path = to_string(.file) ?? ""
+      . = parse_json!(raw_input)
+      # File events carry the path separately; it is not part of the payload.
+      zone_match, zone_err = parse_regex(file_path, r'/var/log/flow/(?P<zone>[^/]+)\.jsonl$')
+      start_ns = to_int(.time_flow_start_ns) ?? 0
+      recv_ns = to_int(.time_received_ns) ?? 0
+      ts_ns = if start_ns > 0 { start_ns } else { recv_ns }
+      .event_time = from_unix_timestamp!(ts_ns, unit: "nanoseconds")
+      .event_id = sha1("network_flow|" + raw_input)
+      .ingest_time = now()
+      .source = "network_flow"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-flow-col-01"
+      .zone = if zone_match != null { to_string!(zone_match.zone) } else { get_env_var!("VECTOR_SOURCE_ZONE") }
+      .request_id = ""
+      .flow_id = ""
+      .trace_id = ""
+      .src = to_string(.src_addr) ?? ""
+      .src_port = to_int(.src_port) ?? 0
+      .dst = to_string(.dst_addr) ?? ""
+      .dst_port = to_int(.dst_port) ?? 0
+      # GoFlow2 already renders the protocol as a string ("TCP", "UDP", ...).
+      .proto = to_string(.proto) ?? ""
+      .principal = ""
+      .action = "flow"
+      raw_outcome = downcase(to_string(.status) ?? "unknown")
+      .outcome = if includes(["success", "ok", "pass", "passed", "accept", "accepted", "allow", "allowed"], raw_outcome) {
+        "success"
+      } else if includes(["failure", "fail", "failed", "deny", "denied", "reject", "rejected", "drop", "dropped", "error"], raw_outcome) {
+        "failure"
+      } else if includes(["alert", "alerted", "blocked", "detected"], raw_outcome) {
+        "alert"
+      } else {
+        "unknown"
+      }
+      .bytes_in = 0
+      .bytes_out = to_int(.bytes) ?? 0
+      .packets = to_int(.packets) ?? 0
+      end_ns = to_int(.time_flow_end_ns) ?? 0
+      .flow_duration_ms = if end_ns > start_ns && start_ns > 0 { to_int((end_ns - start_ns) / 1000000) } else { 0 }
+      evidence_str = join!([.src, " -> ", .dst, ":", to_string(.dst_port)], " ")
+      .evidence = truncate(evidence_str, limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "goflow2-json-1"
+
+sinks:
+  clickhouse_flows:
+    type: clickhouse
+    inputs: [parse_flow]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: network_flows
+    skip_unknown_fields: true

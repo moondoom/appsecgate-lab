@@ -46,8 +46,7 @@ frontend package manager не нужны. Добавление зависимо�
 LiteLLM spend/events ───────────────┐
 auditd / Vector ────────────────────┤
 Agent tool calls / audit ───────────┼──► ClickHouse ─► server read adapters
-n8n workflow events ────────────────┤                         │
-Other host / app / network logs ────┘                         ▼
+Other host / app / network logs ────┘                         │
 Browser ── HTTPS ── NiceGUI / FastAPI ◄── unified event projection
                         │
                         ├─ ClickHouse writer: job_runs / chat audit / approvals
@@ -58,7 +57,7 @@ Browser ── HTTPS ── NiceGUI / FastAPI ◄── unified event projection
 **Единственный сетевой endpoint для браузера — NiceGUI/FastAPI backend.** Любые
 данные, фильтрация, pagination, export, charts и agent tools выполняются через
 server. Браузер не обращается напрямую к ClickHouse, LiteLLM, Prometheus,
-Grafana, n8n, Ollama или другим сервисам и не получает их credentials. Нет
+Grafana, Ollama или другим сервисам и не получает их credentials. Нет
 client-side probes, hidden proxy routes или передачи signed service URLs в обход
 backend.
 
@@ -74,33 +73,9 @@ asset_key, summary, details_json
 
 Обязательные adapters MVP: `spend_logs_extended`, `events_tool_calls`,
 `events_guardrails`, `agent_tool_calls`, `audit_events`, `alert_incidents`.
-n8n workflow events добавляются после настройки их записи в отдельную таблицу
-ClickHouse. Syslog, Docker/K8s, NGFW/DNS и другие источники подключаются новыми
+Syslog, Docker/K8s, NGFW/DNS и другие источники подключаются новыми
 adapters после настройки ingestion в ClickHouse — интерфейс не обещает, что они
 уже собираются лабораторией.
-
-### 3.2. n8n как генератор полезной нагрузки
-
-n8n можно использовать как **необязательный отдельный контур автоматизации**, а
-не как замену агента или Web UI. Примеры домашних workflows на локальной модели:
-новостной дайджест, погода, подборка новых статей Habr, фильтрация треков и
-уведомления. Они создают реалистичный повторяющийся LLM-трафик, scheduled runs,
-ошибки, retries и разнообразные prompts без ручной генерации нагрузки.
-
-- Все LLM-запросы n8n идут через LiteLLM отдельным virtual key и попадают в
-  `spend_logs`; прямой доступ n8n к Ollama не используется.
-- Для workflow observability n8n пишет минимальные события в ClickHouse:
-  execution ID, workflow ID/name, schedule/manual trigger, node name, start/end,
-  status, retry count, sanitized error и correlation/request IDs. Секреты,
-  credentials, полные payloads и персональные данные не журналируются.
-- UI читает эти события только из ClickHouse; n8n API не вызывается ни браузером,
-  ни backend в MVP. Управление workflows остаётся в n8n.
-- Для воронки n8n даёт дополнительные уровни: workflow execution → node runs →
-  LiteLLM requests → guardrails/incidents → reviewed outcome. Это позволяет
-  измерять вклад автоматизации и сбои конкретного workflow, а не только модели.
-- n8n не входит в обязательный Compose MVP и не добавляется как Python
-  dependency. Его развёртывание, сетевой доступ, virtual key и ingestion в
-  ClickHouse выполняются отдельной задачей с approval.
 
 
 Web UI — тонкий слой. Вся проверка SQL, доступные действия агента, границы окон,
@@ -200,7 +175,7 @@ Master key используется только для проверки вхо�
 - Pause/resume ленты; при pause продолжается накопление счётчика новых событий.
 - Фильтры по source type/table/host, model/provider/agent/session/status/type и
   поиск по event/request/trace ID. Включён режим All sources и presets LLM / Host
-  audit / n8n / Incidents.
+  audit / Incidents.
 - Click по событию открывает drawer с деталями и переходом в trace/session.
 - Реализация — NiceGUI timer + incremental SELECT по `(timestamp, request_id)`
   watermark, не WebSocket с нуля и не повторное чтение всей таблицы.
@@ -217,7 +192,7 @@ Master key используется только для проверки вхо�
 
 Единый Explorer вместо нескольких почти одинаковых страниц.
 
-**Вкладки:** All events, LLM requests, Tool calls, Guardrails, n8n workflows,
+**Вкладки:** All events, LLM requests, Tool calls, Guardrails,
 Agent audit, Host/System audit, Incidents. Source-specific вкладки показывают
 родные поля, а All events — общую projection; отсутствующие поля обозначаются
 `n/a`, а не пустым значением.
@@ -244,8 +219,8 @@ Agent audit, Host/System audit, Incidents. Source-specific вкладки пок
 **Иерархия:**
 
 ```text
-Agent или n8n workflow
-  └─ Session или workflow execution
+Agent
+  └─ Session
       └─ Trace / correlation ID
           ├─ LLM requests
           ├─ Tool calls / node runs / results
@@ -432,7 +407,7 @@ microservices, frontend store или отдельный API gateway.
 
 ## 9. Ограничения MVP
 
-- Не полноценная замена Grafana/LiteLLM Admin UI или n8n workflow editor.
+- Не полноценная замена Grafana или LiteLLM Admin UI.
 - Нет произвольного SQL console, shell и self-hosted user management.
 - Нет автоматического promotion правил из чата.
 - Нет глобального редактирования LiteLLM config из браузера.
@@ -444,7 +419,7 @@ microservices, frontend store или отдельный API gateway.
 
 - Все страницы и API недоступны без валидной сессии; ключ не попадает в logs/DB.
 - Browser network audit подтверждает: все запросы идут только в NiceGUI backend;
-  прямые обращения к ClickHouse/LiteLLM/Prometheus/n8n отсутствуют.
+  прямые обращения к ClickHouse/LiteLLM/Prometheus отсутствуют.
 - Explorer связывает Agent/Session/Trace и выгружает только разрешённые данные
   из ClickHouse через server-side adapters.
 - Live Monitor работает incremental queries и не дублирует события.

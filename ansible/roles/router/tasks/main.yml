@@ -1,0 +1,163 @@
+---
+- name: Install router dataplane packages
+  ansible.builtin.apt:
+    name:
+      - nftables
+      - suricata
+      - suricata-update
+      - softflowd
+      - dnsmasq
+    state: present
+    # Isolated segments lose apt egress after bootstrap; refresh the cache
+    # only while the bootstrap window is open (router_bootstrap_egress).
+    update_cache: "{{ router_bootstrap_egress | default(false) }}"
+
+- name: Fetch the ET Open ruleset (suricata-update)
+  # --no-merge: keep the individual emerging-*.rules category files — the
+  # deployed config loads a reduced subset (scan/web/exploit classes).
+  ansible.builtin.command:
+    argv:
+      - suricata-update
+      - --no-merge
+  changed_when: false
+
+- name: Enable IPv4 forwarding
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    state: present
+    reload: true
+
+- name: Deploy the range-segment DNS forwarder
+  ansible.builtin.template:
+    src: dnsmasq.conf.j2
+    dest: /etc/dnsmasq.d/range.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart dnsmasq
+
+- name: Ensure dnsmasq is enabled and running
+  ansible.builtin.service:
+    name: dnsmasq
+    state: started
+    enabled: true
+
+- name: Render the nftables ruleset from router_rules (validated by nft -c -f)
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0640"
+    validate: "nft -c -f %s"
+  notify: Reload nftables
+
+- name: Ensure nftables is enabled
+  ansible.builtin.service:
+    name: nftables
+    enabled: true
+
+- name: Deploy the reduced Suricata configuration
+  ansible.builtin.template:
+    src: suricata.yaml.j2
+    dest: /etc/suricata/suricata.yaml
+    owner: root
+    group: root
+    mode: "0640"
+    validate: "suricata -T -c %s"
+  notify: Restart suricata
+
+- name: Deploy the Suricata management-traffic suppressions
+  ansible.builtin.template:
+    src: threshold.config.j2
+    dest: /etc/suricata/threshold.config
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Restart suricata
+
+- name: Ensure Suricata is enabled and running
+  ansible.builtin.service:
+    name: suricata
+    state: started
+    enabled: true
+
+- name: Point softflowd at the local GoFlow2 collectors (one per range interface)
+  ansible.builtin.template:
+    src: softflowd-instance.conf.j2
+    dest: "/etc/softflowd/{{ item }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ softflowd_collectors.keys() | list }}"
+  notify: Restart softflowd
+
+- name: Remove the legacy /etc/default/softflowd (superseded by instances)
+  ansible.builtin.file:
+    path: /etc/default/softflowd
+    state: absent
+
+- name: Ensure softflowd is enabled and running
+  ansible.builtin.service:
+    name: softflowd
+    state: started
+    enabled: true
+
+- name: Retire the nfcapd collectors and the export cron (replaced by GoFlow2)
+  # Unit files may already be gone from a previous run; absence is success.
+  ansible.builtin.service:
+    name: "nfcapd-{{ item.value.zone }}"
+    state: stopped
+    enabled: false
+  failed_when: false
+  loop: "{{ softflowd_collectors | dict2items }}"
+
+- name: Remove the legacy nfcapd unit files
+  ansible.builtin.file:
+    path: "/etc/systemd/system/nfcapd-{{ item.value.zone }}.service"
+    state: absent
+  loop: "{{ softflowd_collectors | dict2items }}"
+  notify: Reload systemd
+
+- name: Remove the legacy flow export cron and script
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/cron.d/range-flow-export
+    - /usr/local/sbin/range-flow-export.sh
+
+- name: Install the pinned GoFlow2 binary (checksum-verified)
+  ansible.builtin.get_url:
+    url: "{{ goflow2_download_url }}"
+    dest: /usr/local/bin/goflow2
+    checksum: "sha256:{{ goflow2_sha256 }}"
+    mode: "0755"
+
+- name: Deploy the GoFlow2 collector units (one per range segment zone)
+  ansible.builtin.template:
+    src: goflow2-zone.service.j2
+    dest: "/etc/systemd/system/goflow2-{{ item.value.zone }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ softflowd_collectors | dict2items }}"
+  notify:
+    - Reload systemd
+    - Restart goflow2 collectors
+
+- name: Rotate the flow JSONL spool (copytruncate keeps Vector offsets valid)
+  ansible.builtin.template:
+    src: range-flow.logrotate.j2
+    dest: /etc/logrotate.d/range-flow
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Ensure the GoFlow2 collectors are enabled and running
+  ansible.builtin.service:
+    name: "goflow2-{{ item.value.zone }}"
+    state: started
+    enabled: true
+  loop: "{{ softflowd_collectors | dict2items }}"

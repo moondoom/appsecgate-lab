@@ -1,0 +1,10 @@
+# Managed by Ansible (playbooks/range-run.yml). Read-only analytics path:
+# the detector's Grafana reaches the ARTEX Postgres through the range router
+# (nftables allows only lab-detector -> attacker:5432).
+network:
+  version: 2
+  ethernets:
+    {{ ansible_default_ipv4.interface }}:
+      routes:
+        - to: {{ hostvars['attacker-host']['ansible_host'] }}/32
+          via: {{ hostvars['range-router']['ansible_host'] }}

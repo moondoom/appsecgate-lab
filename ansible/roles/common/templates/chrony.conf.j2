@@ -1,0 +1,16 @@
+# Managed by Ansible (role common). Single in-range NTP source;
+# cross-source correlation depends on offsets < 100 ms.
+{% if range_role == "range-router" %}
+# The router is the in-range NTP source: it syncs from the base-net
+# upstream and serves every range segment (isolated VLANs have no egress).
+pool {{ chrony_upstream_pool }} iburst
+allow
+{% else %}
+# Isolated segments cannot reach the router's base-net address; use the
+# segment gateway (dnsmasq/NTP are bound on every range interface).
+server {{ range_segment_gateways.get(range_network, chrony_ntp_source) }} iburst prefer
+{% endif %}
+driftfile /var/lib/chrony/chrony.drift
+makestep 1.0 3
+rtcsync
+logdir /var/log/chrony

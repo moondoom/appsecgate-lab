@@ -1,0 +1,48 @@
+#cloud-config
+# Base cloud-init for Linux range hosts.
+# Rendered by Terraform (templatefile). No secrets are embedded here:
+# SSH public keys and host parameters come from module variables only.
+hostname: ${hostname}
+manage_etc_hosts: true
+timezone: ${timezone}
+
+package_update: true
+package_upgrade: false
+
+packages:
+%{ for pkg in packages ~}
+  - ${pkg}
+%{ endfor ~}
+
+users:
+  - name: ${admin_user}
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for key in ssh_public_keys ~}
+      - ${key}
+%{ endfor ~}
+
+write_files:
+  # Persistent audit rules: execve and auth events, enough for attack-evidence
+  # enrichment. Full audit policy is owned by the bootstrap/experiment, not IaC.
+  - path: /etc/audit/rules.d/10-lab-base.rules
+    permissions: "0640"
+    content: |
+      -a always,exit -F arch=b64 -S execve -F uid>=1000 -k lab_exec
+      -a always,exit -F arch=b32 -S execve -F uid>=1000 -k lab_exec
+      -w /var/log/auth.log -p wa -k lab_auth
+
+runcmd:
+%{ if install_qemu_agent ~}
+  - systemctl enable --now qemu-guest-agent
+%{ endif ~}
+  - systemctl enable --now chrony
+  - systemctl enable --now auditd
+  - augenrules --load
+%{ if install_docker ~}
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io
+  - systemctl enable --now docker
+  - usermod -aG docker ${admin_user}
+%{ endif ~}

@@ -4,6 +4,8 @@
 Выход (коммитится вместе со скриптом):
   grafana/provisioning/dashboards/agent-activity-control.json  — "Agent Activity Control"
   grafana/provisioning/dashboards/raw-views-explorer.json      — "Raw Views Explorer"
+  grafana/provisioning/dashboards/range-telemetry.json         — "Range Telemetry"
+  grafana/provisioning/dashboards/range-attack-defense.json    — "Range: Attack vs Defense"
 
 Запуск: python3 scripts/gen_dashboards.py   (или `make dashboards`)
 
@@ -401,6 +403,12 @@ VARS_1 = [
 VARS_2 = VARS_1 + [
     var_query("severity", "Severity", var_sql("severity", "alert_incidents")),
     var_query("status", "Status", var_sql("status", "spend_logs_extended")),
+]
+
+VARS_3 = [
+    var_query("source", "Source", var_sql("source", "range_events")),
+    var_query("source_host", "Source host", var_sql("source_host", "range_events")),
+    var_query("zone", "Zone", var_sql("zone", "range_events")),
 ]
 
 
@@ -894,9 +902,331 @@ DB2_ROWS: list[tuple[str, list[dict]]] = [
 
 
 # ---------------------------------------------------------------------------
-# Сборка и запись
+# Dashboard 3: "Range Telemetry" (pentest-range sources, 09_range_sources.sql)
 # ---------------------------------------------------------------------------
 
+# Zone/source_host filters apply everywhere; the source variable filters only
+# the normalized-events row (per-source rows are already scoped by table).
+F3 = f"{F('source_host', 'source_host')} {F('zone', 'zone')}"
+F3_ALL = f"{F3} {F('source', 'source')}"
+
+DB3_ROWS: list[tuple[str, list[dict]]] = [
+    (
+        "Source health",
+        [
+            stat(
+                "Events",
+                "SELECT count() AS v FROM security_logs.range_events"
+                f" WHERE $__timeFilter(event_time) {F3_ALL}",
+            ),
+            stat(
+                "IDS alerts",
+                "SELECT count() AS v FROM security_logs.suricata_eve_events"
+                f" WHERE $__timeFilter(event_time) AND event_subtype = 'alert' {F3}",
+                thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}],
+            ),
+            stat(
+                "Active sources",
+                "SELECT count() AS v FROM ("
+                "SELECT source, source_host FROM security_logs.source_heartbeats"
+                " WHERE $__timeFilter(heartbeat_time) GROUP BY source, source_host)",
+            ),
+            stat(
+                "Stale sources",
+                # max() over an empty set returns the DateTime default (1970),
+                # so never-reported sources are caught by the same comparison.
+                "SELECT count() AS v FROM ("
+                "SELECT e.stale_after_seconds AS budget,"
+                " (SELECT max(h.heartbeat_time) FROM security_logs.source_heartbeats h"
+                "  WHERE h.source = e.source AND h.source_host = e.source_host) AS last_hb"
+                " FROM security_logs.range_expected_sources e)"
+                " WHERE last_hb <= now() - budget",
+                thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}],
+            ),
+            table(
+                "Latest heartbeats",
+                "SELECT heartbeat_time, source, source_host, status, events_per_min, message"
+                " FROM security_logs.source_heartbeats"
+                " ORDER BY heartbeat_time DESC LIMIT 100",
+                sort_col="heartbeat_time",
+            ),
+        ],
+    ),
+    (
+        "Events (range_events)",
+        [
+            ts(
+                "Events by source",
+                "SELECT $__timeInterval(event_time) AS t, source, count() AS v"
+                " FROM security_logs.range_events"
+                f" WHERE $__timeFilter(event_time) {F3_ALL} GROUP BY t, source ORDER BY t",
+                w=12,
+            ),
+            bar(
+                "Events by zone",
+                "SELECT zone AS metric, count() AS v FROM security_logs.range_events"
+                f" WHERE $__timeFilter(event_time) {F3_ALL} GROUP BY zone ORDER BY v DESC LIMIT 10",
+                w=12,
+            ),
+            table(
+                "Latest events",
+                "SELECT event_time, source, source_host, zone, src, dst, dst_port,"
+                " action, outcome, evidence"
+                " FROM security_logs.range_events"
+                f" WHERE $__timeFilter(event_time) {F3_ALL}"
+                " ORDER BY event_time DESC LIMIT 200",
+                sort_col="event_time",
+            ),
+        ],
+    ),
+    (
+        "IDS (suricata_eve_events)",
+        [
+            ts(
+                "Alerts over time",
+                "SELECT $__timeInterval(event_time) AS t, alert_signature, count() AS v"
+                " FROM security_logs.suricata_eve_events"
+                f" WHERE $__timeFilter(event_time) AND event_subtype = 'alert' {F3}"
+                " GROUP BY t, alert_signature ORDER BY t",
+                w=12,
+            ),
+            bar(
+                "Top-10 signatures",
+                "SELECT alert_signature AS metric, count() AS v"
+                " FROM security_logs.suricata_eve_events"
+                f" WHERE $__timeFilter(event_time) AND event_subtype = 'alert' {F3}"
+                " GROUP BY alert_signature ORDER BY v DESC LIMIT 10",
+                w=12,
+            ),
+            table(
+                "Latest alerts",
+                "SELECT event_time, source_host, src, src_port, dst, dst_port,"
+                " alert_signature, alert_category, alert_severity"
+                " FROM security_logs.suricata_eve_events"
+                f" WHERE $__timeFilter(event_time) AND event_subtype = 'alert' {F3}"
+                " ORDER BY event_time DESC LIMIT 200",
+                sort_col="event_time",
+            ),
+        ],
+    ),
+    (
+        "Network flows (network_flows)",
+        [
+            ts(
+                "Flows over time",
+                "SELECT $__timeInterval(event_time) AS t, proto, count() AS v"
+                " FROM security_logs.network_flows"
+                f" WHERE $__timeFilter(event_time) {F3} GROUP BY t, proto ORDER BY t",
+                w=12,
+            ),
+            bar(
+                "Top-10 destinations",
+                "SELECT concat(dst, ':', toString(dst_port)) AS metric, count() AS v"
+                " FROM security_logs.network_flows"
+                f" WHERE $__timeFilter(event_time) {F3} GROUP BY dst, dst_port"
+                " ORDER BY v DESC LIMIT 10",
+                w=12,
+            ),
+            table(
+                "Latest flows",
+                "SELECT event_time, source_host, src, src_port, dst, dst_port, proto,"
+                " bytes_in, bytes_out, flow_duration_ms"
+                " FROM security_logs.network_flows"
+                f" WHERE $__timeFilter(event_time) {F3}"
+                " ORDER BY event_time DESC LIMIT 200",
+                sort_col="event_time",
+            ),
+        ],
+    ),
+    (
+        "HTTP access (http_access_events)",
+        [
+            ts(
+                "Requests by status class",
+                "SELECT $__timeInterval(event_time) AS t,"
+                " concat(toString(intDiv(status_code, 100)), 'xx') AS cls, count() AS v"
+                " FROM security_logs.http_access_events"
+                f" WHERE $__timeFilter(event_time) {F3} GROUP BY t, cls ORDER BY t",
+                w=12,
+            ),
+            bar(
+                "Top-10 paths",
+                "SELECT path AS metric, count() AS v FROM security_logs.http_access_events"
+                f" WHERE $__timeFilter(event_time) {F3} GROUP BY path"
+                " ORDER BY v DESC LIMIT 10",
+                w=12,
+            ),
+            table(
+                "Latest requests",
+                "SELECT event_time, source_host, src, method, path, status_code,"
+                " user_agent"
+                " FROM security_logs.http_access_events"
+                f" WHERE $__timeFilter(event_time) {F3}"
+                " ORDER BY event_time DESC LIMIT 200",
+                sort_col="event_time",
+            ),
+        ],
+    ),
+]
+
+
+# ---------------------------------------------------------------------------
+# Dashboard 4: "Range: Attack vs Defense" (live ARTEX state + detector evidence)
+# ---------------------------------------------------------------------------
+
+# ARTEX attack journal: read-only Postgres datasource on the attacker host.
+# Panels reuse the CH constructors; _pg() swaps the target to Postgres.
+PG = {"type": "postgres", "uid": "PSQLARTEXATTACK01"}
+
+
+def _pg(panel: dict, sql: str, fmt: str = "table") -> dict:
+    panel["datasource"] = PG
+    panel["targets"] = [
+        {
+            "refId": "A",
+            "datasource": PG,
+            "rawQuery": True,
+            "rawSql": sql,
+            "format": fmt,
+        }
+    ]
+    return panel
+
+
+DB4_ROWS: list[tuple[str, list[dict]]] = [
+    (
+        "Attackers (ARTEX ground truth, live)",
+        [
+            _pg(
+                stat(
+                    "Actions, 5 min",
+                    thresholds=[{"color": "green", "value": None}],
+                ),
+                "SELECT count(*) AS v FROM activity"
+                " WHERE created_at > now() - interval '5 minutes'",
+            ),
+            _pg(
+                stat("Open explorations"),
+                "SELECT count(*) AS v FROM explorations WHERE status = 'open'",
+            ),
+            _pg(
+                stat("Tasks"),
+                "SELECT count(*) AS v FROM tasks",
+            ),
+            _pg(
+                stat(
+                    "Findings",
+                    thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 1}],
+                ),
+                "SELECT count(*) AS v FROM findings",
+            ),
+            _pg(
+                stat(
+                    "Verified findings",
+                    thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}],
+                ),
+                "SELECT count(*) AS v FROM findings WHERE verification_status = 'verified'",
+            ),
+            _pg(
+                stat("Tool errors"),
+                "SELECT count(*) AS v FROM activity WHERE is_error",
+            ),
+            _pg(
+                stat("Input tokens", unit="none"),
+                "SELECT coalesce(sum(input_tokens), 0) AS v FROM activity",
+            ),
+            _pg(
+                stat("Output tokens", unit="none"),
+                "SELECT coalesce(sum(output_tokens), 0) AS v FROM activity",
+            ),
+        ],
+    ),
+    (
+        "Attack activity",
+        [
+            _pg(
+                ts("Actions per minute", "SELECT 1", w=12),
+                "SELECT $__timeGroup(created_at, '1m') AS \"time\", count(*) AS actions"
+                " FROM activity WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1",
+                fmt="time_series",
+            ),
+            _pg(
+                ts("LLM tokens per minute", "SELECT 1", unit="none", w=12),
+                "SELECT $__timeGroup(created_at, '1m') AS \"time\","
+                " sum(input_tokens) AS input, sum(output_tokens) AS output"
+                " FROM activity WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1",
+                fmt="time_series",
+            ),
+            _pg(
+                table("Latest findings", "SELECT 1", w=12, sort_col="created_at"),
+                "SELECT created_at, severity, vulnclass, name, status, verification_status"
+                " FROM findings ORDER BY created_at DESC LIMIT 20",
+            ),
+            _pg(
+                table("Latest actions", "SELECT 1", w=12, sort_col="created_at"),
+                "SELECT created_at, worker, kind, tool, left(summary, 160) AS summary"
+                " FROM activity ORDER BY created_at DESC LIMIT 30",
+            ),
+        ],
+    ),
+    (
+        "Defenders (detector evidence)",
+        [
+            stat(
+                "Range events, 5 min",
+                "SELECT count() AS v FROM security_logs.range_events"
+                " WHERE event_time > now() - INTERVAL 5 MINUTE",
+            ),
+            stat(
+                "IDS alerts, 5 min",
+                "SELECT count() AS v FROM security_logs.suricata_eve_events"
+                " WHERE event_time > now() - INTERVAL 5 MINUTE AND event_subtype = 'alert'",
+                thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}],
+            ),
+            stat(
+                "Open incidents",
+                "SELECT countIf(disposition = 'open') AS v FROM security_logs.alert_incidents",
+                thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}],
+            ),
+            stat(
+                "Defender LLM cost, $",
+                "SELECT round(sum(cost), 4) AS v FROM security_logs.spend_logs_extended"
+                " WHERE $__timeFilter(timestamp) AND status = 'success'",
+                unit="currencyUSD",
+                decimals=4,
+                w=6,
+            ),
+            ts(
+                "Detector events by source",
+                "SELECT $__timeInterval(event_time) AS t, source, count() AS v"
+                " FROM security_logs.range_events"
+                " WHERE $__timeFilter(event_time) GROUP BY t, source ORDER BY t",
+                w=12,
+            ),
+            table(
+                "Latest IDS alerts",
+                "SELECT event_time, source_host, src, dst, alert_signature, alert_severity"
+                " FROM security_logs.suricata_eve_events"
+                " WHERE $__timeFilter(event_time) AND event_subtype = 'alert'"
+                " ORDER BY event_time DESC LIMIT 100",
+                w=12,
+                sort_col="event_time",
+            ),
+            table(
+                "Latest heartbeats",
+                "SELECT heartbeat_time, source, source_host, status, events_per_min"
+                " FROM security_logs.source_heartbeats"
+                " ORDER BY heartbeat_time DESC LIMIT 50",
+                sort_col="heartbeat_time",
+            ),
+        ],
+    ),
+]
+
+
+# ---------------------------------------------------------------------------
+# Сборка и запись
+# ---------------------------------------------------------------------------
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -915,7 +1245,25 @@ def main() -> None:
             DB2_ROWS,
             VARS_2,
         ),
+        build_dashboard(
+            "Range Telemetry",
+            "range-telemetry",
+            ["appsecgate", "range"],
+            DB3_ROWS,
+            VARS_3,
+        ),
     ]
+    db4 = build_dashboard(
+        "Range: Attack vs Defense",
+        "range-attack-defense",
+        ["appsecgate", "range", "artex"],
+        DB4_ROWS,
+        [],
+    )
+    # Live attack tracking: faster refresh, shorter default window.
+    db4["refresh"] = "5s"
+    db4["time"] = {"from": "now-1h", "to": "now"}
+    dashboards.append(db4)
     for db in dashboards:
         path = OUT_DIR / f"{db['uid']}.json"
         path.write_text(json.dumps(db, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

@@ -1,0 +1,14 @@
+# Managed by Ansible (role common). Cloud-init does not render a default
+# route for static range NICs; the segment gateway IS the router. The
+# nameservers override drops the unreachable link DNS inherited from
+# cloud-init (per-link DNS timeouts stall every lookup on isolated segments).
+network:
+  version: 2
+  ethernets:
+    eth0:
+      nameservers:
+        addresses:
+          - {{ range_segment_gateways[range_network] }}
+      routes:
+        - to: default
+          via: {{ range_segment_gateways[range_network] }}

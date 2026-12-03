@@ -1,0 +1,20 @@
+---
+# lab-detector: ships the root docker-compose stack onto the host.
+detector_dest_dir: /opt/lab-detector
+detector_project_name: lab-detector
+
+# Directories synced from the repository checkout into detector_dest_dir.
+# agent/ is required because the compose stack builds agent-observer from
+# source (build: ./agent).
+# Root-level entries only: rsync preserves the relative layout, so the
+# compose references ./clickhouse/init, ./vector/vector.yaml, ./agent stay
+# valid on the detector. Nested paths (e.g. clickhouse/init) would flatten.
+detector_sync_paths:
+  - docker-compose.yml
+  - clickhouse
+  - litellm
+  - prometheus
+  - grafana
+  - vector
+  - agent
+  - rules

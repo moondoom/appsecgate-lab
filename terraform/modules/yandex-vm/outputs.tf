@@ -1,0 +1,16 @@
+output "host" {
+  description = "Provider-independent host contract for the inventory output."
+  value = {
+    role                   = var.role
+    vm_id                  = yandex_compute_instance.this.id
+    address                = yandex_compute_instance.this.network_interface[0].ip_address
+    network                = var.network_name
+    zone                   = var.zone
+    vcpu                   = var.vcpu
+    memory_mb              = var.memory_mb
+    disk_gb                = var.disk_gb
+    data_disk_gb           = var.data_disk_gb
+    network_appliance_type = null
+    managed                = true
+  }
+}

@@ -1,0 +1,86 @@
+---
+- name: Ensure the detector destination directory exists
+  ansible.builtin.file:
+    path: "{{ detector_dest_dir }}"
+    state: directory
+    owner: labops
+    group: labops
+    mode: "0750"
+
+- name: Sync the compose stack and service configs to lab-detector
+  ansible.posix.synchronize:
+    src: "{{ playbook_dir }}/../../{{ item }}"
+    dest: "{{ detector_dest_dir }}/"
+    rsync_opts:
+      - "--exclude=.env"
+      - "--exclude=.venv"
+      - "--exclude=__pycache__"
+      - "--exclude=.mypy_cache"
+      - "--exclude=.ruff_cache"
+      - "--exclude=*.egg-info"
+  loop: "{{ detector_sync_paths }}"
+  notify: Recreate detector stack
+
+- name: Render the detector .env from gitignored secrets
+  ansible.builtin.template:
+    src: detector.env.j2
+    dest: "{{ detector_dest_dir }}/.env"
+    owner: labops
+    group: labops
+    mode: "0640"
+  no_log: true
+  notify: Recreate detector stack
+
+- name: Start the detector stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ detector_dest_dir }}"
+    project_name: "{{ detector_project_name }}"
+    state: present
+
+# The ClickHouse container entrypoint does not apply clickhouse/init/*.sql
+# (they carry ${ENV} placeholders). Same flow as `make ch-init`: substitute
+# from .env and pipe into clickhouse-client. Scripts are idempotent (CREATE
+# IF NOT EXISTS / ALTER), so re-runs converge.
+- name: Wait for ClickHouse to accept queries
+  ansible.builtin.command: >
+    docker compose -p {{ detector_project_name }} exec -T clickhouse
+    clickhouse-client -q "SELECT 1"
+  args:
+    chdir: "{{ detector_dest_dir }}"
+  register: ch_ping
+  retries: 30
+  delay: 5
+  until: ch_ping.rc == 0
+  changed_when: false
+
+# LiteLLM owns the litellm.spend_logs schema; it is created lazily, so run
+# its ensure_schema before the init scripts (08_derived_views.sql builds
+# materialized views on top of spend_logs). Same as `make ch-ensure`.
+- name: Ensure the LiteLLM spend_logs schema exists
+  ansible.builtin.command: >
+    docker compose -p {{ detector_project_name }} exec -T litellm
+    python3 -c "import asyncio; from litellm.rust_bridge.clickhouse import ClickHouseSpendStorage, spend_storage_config; s=ClickHouseSpendStorage(spend_storage_config()); asyncio.run(s.ensure_schema())"
+  args:
+    chdir: "{{ detector_dest_dir }}"
+  changed_when: false
+
+- name: Apply ClickHouse init scripts (envsubst from .env)
+  ansible.builtin.shell: |
+    set -e
+    set -a; . ./.env; set +a
+    for f in clickhouse/init/*.sql; do
+      envsubst < "$f" | docker compose -p {{ detector_project_name }} exec -T clickhouse clickhouse-client --multiquery
+    done
+  args:
+    chdir: "{{ detector_dest_dir }}"
+
+- name: Stage the static detection rules in the observer container
+  ansible.builtin.command:
+    cmd: docker cp {{ detector_dest_dir }}/rules/static agent-observer:/tmp/rules-static
+  changed_when: false
+
+- name: Load the static detection rules (skips unchanged on re-runs)
+  ansible.builtin.command:
+    cmd: docker exec agent-observer /app/.venv/bin/agent load-rules /tmp/rules-static
+  register: detector_load_rules
+  changed_when: false

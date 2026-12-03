@@ -1,0 +1,8 @@
+# Managed by Ansible (role attacker). Exposes the ARTEX Postgres on the
+# attacker-vlan address only, so the detector's Grafana can query attack
+# state with the grafana_ro read-only role. The range router's forward
+# chain restricts this to lab-detector; no other base-net host can reach it.
+services:
+  postgres:
+    ports:
+      - "{{ ansible_host }}:5432:5432"

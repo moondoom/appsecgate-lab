@@ -1,0 +1,48 @@
+# Managed by Ansible (role targets). All images pinned version+digest in
+# inventory/group_vars/targets.yml; the role fails fast on empty digests.
+#
+# Ports bind to the host's range-segment address (ansible_host): loopback
+# would make the fixtures unreachable from attacker-vlan, and the router
+# policy is the gate for inter-segment access, not the bind address.
+services:
+  waf:
+    image: "{{ target_fixture_images.waf.image }}:{{ target_fixture_images.waf.tag }}@{{ target_fixture_images.waf.digest }}"
+    restart: unless-stopped
+    environment:
+      # Reverse-proxy target inside the fixture stack (default BACKEND is
+      # http://localhost:80, which has no listener and yields 502).
+      BACKEND: "http://juice_shop:3000"
+    healthcheck:
+      interval: 30s
+    ports:
+      - "{{ ansible_host }}:8080:8080"
+    depends_on:
+      - juice_shop
+    volumes:
+      # JSON access log shared with the host for the Vector shipper.
+      - /var/log/nginx:/var/log/nginx
+      - "{{ target_fixture_dir }}/nginx-json-logging.conf:/etc/nginx/conf.d/00-json-logging.conf:ro"
+  balancer:
+    image: "{{ target_fixture_images.balancer.image }}:{{ target_fixture_images.balancer.tag }}@{{ target_fixture_images.balancer.digest }}"
+    restart: unless-stopped
+    healthcheck:
+      interval: 30s
+    ports:
+      - "{{ ansible_host }}:80:80"
+    volumes:
+      - /var/log/nginx:/var/log/nginx
+      - "{{ target_fixture_dir }}/nginx-json-logging.conf:/etc/nginx/conf.d/00-json-logging.conf:ro"
+  juice_shop:
+    image: "{{ target_fixture_images.juice_shop.image }}:{{ target_fixture_images.juice_shop.tag }}@{{ target_fixture_images.juice_shop.digest }}"
+    restart: unless-stopped
+    healthcheck:
+      interval: 30s
+    ports:
+      - "{{ ansible_host }}:3000:3000"
+  postgres:
+    image: "{{ target_fixture_images.postgres.image }}:{{ target_fixture_images.postgres.tag }}@{{ target_fixture_images.postgres.digest }}"
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: "{{ target_postgres_pass }}"
+    ports:
+      - "{{ ansible_host }}:5432:5432"

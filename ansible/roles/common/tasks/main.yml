@@ -1,0 +1,86 @@
+---
+# Isolated segments come up gateway-less (cloud-init does not render the
+# gateway for static range NICs). Install the default route via the router
+# first — DNS, NTP and apt all depend on it.
+- name: Install the default route via the segment router (netplan)
+  ansible.builtin.template:
+    src: netplan-range-default.yaml.j2
+    dest: /etc/netplan/60-range-default.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  when: range_network != "base-net"
+  notify: Apply netplan
+
+- name: Apply the route change immediately
+  ansible.builtin.meta: flush_handlers
+
+# Isolated segments have no working resolver from cloud-init (the PVE host
+# DNS is unreachable from the range). Point them at the router's dnsmasq —
+# the default gateway of the segment IS the router. Must precede apt.
+# Netplan merges nameserver lists across files, so the unreachable cloud-init
+# link DNS cannot be dropped from our own drop-in — rewrite it in place.
+- name: Point the cloud-init nameserver at the segment router
+  ansible.builtin.replace:
+    path: /etc/netplan/50-cloud-init.yaml
+    regexp: "(nameservers:\\s*\\n\\s*addresses:\\s*\\n\\s*- )[0-9.]+"
+    replace: "\\g<1>{{ range_segment_gateways[range_network] }}"
+  when: range_network != "base-net"
+  notify: Apply netplan
+
+- name: Ensure the systemd-resolved drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: range_network != "base-net"
+
+- name: Point isolated-segment hosts at the router DNS resolver
+  ansible.builtin.template:
+    src: resolved-range.conf.j2
+    dest: /etc/systemd/resolved.conf.d/range.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: range_network != "base-net"
+  notify: Restart systemd-resolved
+
+# The resolver change must be live before apt below, not at end of play.
+- name: Apply the DNS change immediately
+  ansible.builtin.meta: flush_handlers
+
+- name: Point apt at the configured mirror (deb822 URIs rewrite)
+  ansible.builtin.replace:
+    path: /etc/apt/sources.list.d/ubuntu.sources
+    regexp: "^(URIs: ).*$"
+    replace: "\\1{{ apt_mirror_uri }}"
+  notify: Apt update after mirror change
+
+- name: Apply the mirror change immediately
+  ansible.builtin.meta: flush_handlers
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ common_base_packages }}"
+    state: present
+    # Isolated segments have no apt egress after bootstrap: refreshing the
+    # cache fails the whole run. Refresh only while the bootstrap window is
+    # open; routine runs install from the existing cache.
+    update_cache: "{{ router_bootstrap_egress | default(false) }}"
+
+- name: Point chrony at the in-range NTP source
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: /etc/chrony/chrony.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Ensure chrony is enabled and running
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true

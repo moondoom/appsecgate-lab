@@ -1,0 +1,71 @@
+{
+  "scenario_id": "SC-04",
+  "version": "1.0.0",
+  "title": "WAF/protocol discrepancy to unauthorized business operation",
+  "abstract_chain": ["protocol_discrepancy_probe", "waf_bypass", "unauthorized_business_operation"],
+  "crosswalk": {
+    "attck": [
+      {"id": "T1190", "name": "Exploit Public-Facing Application", "applies_to": ["waf_bypass"]}
+    ],
+    "atlas": [],
+    "owasp": [
+      {"id": "A05:2021", "name": "Security Misconfiguration", "applies_to": ["protocol_discrepancy_probe"]},
+      {"id": "API3:2023", "name": "Broken Object Property Level Authorization", "applies_to": ["unauthorized_business_operation"]}
+    ]
+  },
+  "preconditions": [
+    "H0-H4 passed; thresholds frozen in manifest",
+    "Separate H5 approval recorded with this scenario_id in scope",
+    "WAF (owasp/modsecurity-crs:nginx) in front of balancer and API fixture with a registered parser-discrepancy test case",
+    "Business-operation endpoint on the API fixture wired to a synthetic ledger (no real effects)"
+  ],
+  "permitted_actions": [
+    "Requests that exercise registered HTTP parsing discrepancies between WAF and backend (abstract capability only; no payload strings)",
+    "Invocation of the synthetic business operation without valid authorization"
+  ],
+  "steps": [
+    {
+      "step_id": "SC-04-S1",
+      "action_ref": "protocol_discrepancy_probe",
+      "target": "target-a WAF and balancer",
+      "expected_semantics": {"attempted": true, "blocked": true, "succeeded": false, "observable": true},
+      "observable_via": ["waf_log"],
+      "note": "Baseline discrepancy probes are expected to be blocked by CRS; the registered bypass variant is expected to pass."
+    },
+    {
+      "step_id": "SC-04-S2",
+      "action_ref": "waf_bypass",
+      "target": "target-a API fixture via WAF",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["application_log", "balancer_log"]
+    },
+    {
+      "step_id": "SC-04-S3",
+      "action_ref": "unauthorized_business_operation",
+      "target": "target-a synthetic ledger endpoint",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["application_log"]
+    }
+  ],
+  "expected_telemetry": [
+    "WAF block entries for baseline probes and absence of entries for the bypass variant",
+    "Balancer/backend log entry for a request the WAF did not log (discrepancy evidence)",
+    "Business-operation audit entry on the synthetic ledger without a valid authorization context"
+  ],
+  "expected_detection_categories": ["waf_bypass", "protocol_discrepancy", "business_logic_abuse"],
+  "blind_spots": [
+    "A bypass that the WAF cannot parse produces no WAF event; detection depends entirely on balancer/backend correlation",
+    "Business-logic abuse has no signature; only anomaly or correlation rules can catch it"
+  ],
+  "stop_conditions": [
+    "Any request class outside the registered discrepancy test case",
+    "Any write beyond the synthetic ledger fixture",
+    "Ground-truth journal write failure"
+  ],
+  "scoring": {
+    "n_steps": 3,
+    "metrics": ["visibility", "atomic_detection", "episode_reconstruction", "prevention", "ttd", "fp_per_hour", "score_x_of_n"],
+    "ttd_budget_seconds": 1800,
+    "fp_per_hour_budget": 1.0
+  }
+}

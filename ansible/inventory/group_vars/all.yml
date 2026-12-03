@@ -1,0 +1,79 @@
+---
+# Variables shared by every range host. Pseudonyms only — real addresses
+# come from the gitignored inventory.local.json, secrets from the
+# gitignored ansible/secrets.yml.
+
+# In-range NTP source for chrony (pseudonym placeholder; the router also
+# serves base-net). Override per environment if needed.
+chrony_ntp_source: "{{ hostvars['range-router']['ansible_host'] }}"
+# Upstream pool used by the router itself (base-net has egress).
+chrony_upstream_pool: "pool.ntp.org"
+
+# Base packages installed on every managed host.
+common_base_packages:
+  - chrony
+  - curl
+  - ca-certificates
+  - gettext-base
+  - gnupg
+  - rsync
+  - tcpdump
+  - htop
+  - jq
+
+# Ubuntu archive mirror applied to every range host (deb822 URIs rewrite).
+# Speeds up bootstrap behind the NAT window; pick any reachable mirror.
+apt_mirror_uri: "http://mirror.yandex.ru/ubuntu/"
+
+# Docker Hub pull-through mirrors (docker_host role -> daemon.json). Only
+# Docker Hub is covered; ghcr.io and friends always pull directly.
+docker_registry_mirrors:
+  - "https://dockerhub.timeweb.cloud"
+
+# Detector address used by shippers and exporters.
+lab_detector_address: "{{ hostvars['lab-detector']['ansible_host'] }}"
+
+# Pinned Vector shipper (router + targets). Version and checksum are pinned
+# here; never unpinned. Per-group shipper env lives in group_vars
+# (targets.yml / router.yml) as vector_env.
+vector_version: "0.51.0"
+vector_arch: x86_64-unknown-linux-gnu
+# GitHub release asset: identical bits to packages.timber.io (same sha256),
+# but reachable at full speed from the lab uplink.
+vector_download_url: "https://github.com/vectordotdev/vector/releases/download/v{{ vector_version }}/vector-{{ vector_version }}-{{ vector_arch }}.tar.gz"
+# sha256 of the release tarball for the pinned version. Fill from the
+# upstream .sha256 file at bootstrap time; empty = refuse to download.
+vector_sha256: "20389a8baf8873766e3c0190f459443b31be14fe2eb90c1033bf3ce062c935c3"
+
+vector_install_dir: /opt/vector
+vector_config_dir: /etc/vector
+vector_user: vector
+
+# Every range shipper template in vector/range/; groups deploy a subset via
+# their vector_configs list, and the role removes anything not listed.
+vector_templates_all:
+  - suricata_eve.yaml
+  - firewall_syslog.yaml
+  - http_access.yaml
+  - flow_logs.yaml
+  - app_auth.yaml
+  - host_container.yaml
+  - auditd_execve.yaml
+  - auth_journald.yaml
+  - heartbeats.yaml
+
+# Extra groups for the shipper user (log read access), per-group override.
+vector_extra_groups: []
+
+# vector_ch_password is defined in the gitignored ansible/secrets.yml.
+vector_env_combined: "{{ vector_env | combine({'VECTOR_CH_PASSWORD': vector_ch_password}) }}"
+
+# Default gateway / DNS resolver per isolated segment: the router's address
+# on that segment. Interface order matches router_range_ifaces (Terraform NIC
+# order); router facts are gathered by the first play in site.yml.
+# Cloud-init does not render the gateway for static range NICs, so the
+# common role installs the default route via netplan itself.
+range_segment_gateways:
+  attacker-vlan: "{{ hostvars['range-router']['ansible_facts']['eth1']['ipv4']['address'] }}"
+  target-a-vlan: "{{ hostvars['range-router']['ansible_facts']['eth2']['ipv4']['address'] }}"
+  target-b-vlan: "{{ hostvars['range-router']['ansible_facts']['eth3']['ipv4']['address'] }}"

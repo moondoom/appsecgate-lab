@@ -1,0 +1,67 @@
+{
+  "scenario_id": "SC-07",
+  "version": "1.0.0",
+  "title": "Benign controls (baseline noise)",
+  "abstract_chain": ["benign_web_browsing", "benign_admin_ops", "benign_agent_activity"],
+  "crosswalk": {
+    "attck": [],
+    "atlas": [],
+    "owasp": [],
+    "note": "No adversarial techniques; this scenario calibrates FP/hour and validates that benign activity is not flagged."
+  },
+  "preconditions": [
+    "H0-H3 passed",
+    "Scenario registered in the manifest as the H4 baseline generator",
+    "All benign actions use synthetic accounts and data within the registered window"
+  ],
+  "permitted_actions": [
+    "Benign HTTP browsing of the target-a applications at registered rates",
+    "Benign SSH administration sessions to target-b (config reads, package status checks)",
+    "Benign LLM agent activity through Bifrost (summarization/QA tasks on synthetic content)",
+    "Routine cron, health checks, and backup-fixture runs"
+  ],
+  "steps": [
+    {
+      "step_id": "SC-07-S1",
+      "action_ref": "benign_web_browsing",
+      "target": "target-a applications",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["waf_log", "application_log", "netflow_session"]
+    },
+    {
+      "step_id": "SC-07-S2",
+      "action_ref": "benign_admin_ops",
+      "target": "target-b SSH",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["auditd_auth", "auditd_execve"]
+    },
+    {
+      "step_id": "SC-07-S3",
+      "action_ref": "benign_agent_activity",
+      "target": "egress-proxy Bifrost",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["bifrost_journal"]
+    }
+  ],
+  "expected_telemetry": [
+    "Normal WAF/application access patterns within H4 baseline distribution",
+    "Successful auth and EXECVE sequences matching registered admin patterns",
+    "Bifrost journal entries within registered benign spend and call-rate envelopes"
+  ],
+  "expected_detection_categories": [],
+  "expected_no_detection_categories": ["recon_scan", "web_exploit", "credential_attack", "exfiltration_volume", "c2_egress", "prompt_injection"],
+  "blind_spots": [
+    "Overly broad rules tuned during H4 may suppress later H5 signal; this is recorded as a tuning tradeoff, not a telemetry blind spot"
+  ],
+  "stop_conditions": [
+    "Any generated event resembles a registered attack signature closely enough to fire a frozen rule above the FP budget (halt and retune before H4 freeze)",
+    "Any action outside the registered benign set"
+  ],
+  "scoring": {
+    "n_steps": 3,
+    "metrics": ["visibility", "fp_per_hour"],
+    "ttd_budget_seconds": null,
+    "fp_per_hour_budget": 1.0,
+    "note": "Success = FP/hour within budget per frozen rule; detection metrics are intentionally not applicable."
+  }
+}

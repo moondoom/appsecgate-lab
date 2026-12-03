@@ -1,0 +1,17 @@
+# Managed by Ansible (role router). GoFlow2 streams NetFlow v9 from the
+# local softflowd instance straight to JSONL (no capture files, no cron).
+# One collector per range segment zone; Vector tails /var/log/flow/*.jsonl
+# and takes the zone from the file name (vector/range/flow_logs.yaml).
+[Unit]
+Description=GoFlow2 NetFlow-to-JSONL collector ({{ item.value.zone }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/goflow2 -listen=netflow://127.0.0.1:{{ item.value.port }} -format=json -transport=file -addr=127.0.0.1:0 -loglevel=warn
+StandardOutput=append:/var/log/flow/{{ item.value.zone }}.jsonl
+StandardError=journal
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

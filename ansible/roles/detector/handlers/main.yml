@@ -1,0 +1,7 @@
+---
+- name: Recreate detector stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ detector_dest_dir }}"
+    project_name: "{{ detector_project_name }}"
+    state: present
+    recreate: always

@@ -1,0 +1,4 @@
+# Managed by Ansible (role common). Isolated range segments resolve via the
+# router (dnsmasq on the segment gateway).
+[Resolve]
+DNS={{ range_segment_gateways[range_network] }}

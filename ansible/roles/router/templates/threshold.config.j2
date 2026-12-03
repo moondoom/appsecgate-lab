@@ -1,0 +1,8 @@
+# Managed by Ansible (role router). Management-traffic suppressions:
+# operator SSH jumps originate from the router (all its segment addresses);
+# the detector's Grafana queries the ARTEX Postgres (ET SCAN 5432).
+{% for addr in ansible_all_ipv4_addresses %}
+suppress gen_id 1, sig_id 2003068, track by_src, ip {{ addr }}
+suppress gen_id 1, sig_id 2001219, track by_src, ip {{ addr }}
+{% endfor %}
+suppress gen_id 1, sig_id 2010939, track by_src, ip {{ hostvars['lab-detector']['ansible_host'] }}

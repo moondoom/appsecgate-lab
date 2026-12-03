@@ -1,0 +1,74 @@
+# Vector template: host/container events (JSON lines) -> security_logs.host_container_events
+#
+# Deploy on range workload hosts (pseudonym range-host-01). Records are JSON
+# lines produced by an audit dispatcher / container runtime exporter with
+# the fields mapped below. Environment placeholders (e.g.
+# ${CLICKHOUSE_HOST}) are substituted at deploy time; see README.md.
+# Records with bad JSON or an unparseable timestamp fail the remap and are
+# dropped with an error metric.
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
+
+sources:
+  host_events_file:
+    type: file
+    include: ["/var/log/host/events.json"]
+    ignore_checkpoints: false
+
+transforms:
+  parse_host_events:
+    type: remap
+    inputs: [host_events_file]
+    source: |
+      raw_input = to_string!(.message)
+      . = parse_json!(raw_input)
+      .event_id = if exists(.event_id) { to_string!(.event_id) } else { sha1("host_container|" + raw_input) }
+      .event_time = parse_timestamp!(.time, "%+")
+      .ingest_time = now()
+      .source = "host_container"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-host-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .request_id = ""
+      .flow_id = ""
+      .trace_id = to_string(.trace_id) ?? ""
+      .src = to_string(.peer_addr) ?? ""
+      .src_port = to_int(.peer_port) ?? 0
+      .dst = ""
+      .dst_port = 0
+      .proto = ""
+      .principal = to_string(.user) ?? ""
+      .action = to_string(.action) ?? "execve"
+      raw_outcome = downcase(to_string(.result) ?? "unknown")
+      .outcome = if includes(["success", "ok", "pass", "passed", "accept", "accepted", "allow", "allowed"], raw_outcome) {
+        "success"
+      } else if includes(["failure", "fail", "failed", "deny", "denied", "reject", "rejected", "drop", "dropped", "error"], raw_outcome) {
+        "failure"
+      } else if includes(["alert", "alerted", "blocked", "detected"], raw_outcome) {
+        "alert"
+      } else {
+        "unknown"
+      }
+      .bytes_in = 0
+      .bytes_out = 0
+      .event_type = to_string(.event_type) ?? "process"
+      .pid = to_int(.pid) ?? 0
+      .exe = to_string(.exe) ?? ""
+      .exe_args = truncate(to_string(.exe_args) ?? "", limit: 1000)
+      .container_id = to_string(.container_id) ?? ""
+      evidence_str = join!([.exe, " ", .exe_args], " ")
+      .evidence = truncate(evidence_str, limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "host-events-1"
+
+sinks:
+  clickhouse_host_events:
+    type: clickhouse
+    inputs: [parse_host_events]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: host_container_events
+    skip_unknown_fields: true

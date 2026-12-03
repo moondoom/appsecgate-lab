@@ -36,7 +36,6 @@ _TABS: dict[str, tuple[str, ...]] = {
     "LLM requests": ("llm_requests",),
     "Tool calls": ("tool_calls",),
     "Guardrails": ("guardrails",),
-    "n8n workflows": (),  # no ingestion yet
     "Agent audit": ("agent_tool_calls",),
     "Host/System audit": ("host_audit",),
     "Incidents": ("incidents",),
@@ -163,7 +162,6 @@ def build_events_page(
         if not flt.sources:
             state["rows"] = []
             render()
-            ui.notify("n8n workflow events are not ingested yet", color="grey")
             return
         try:
             events = await run.io_bound(list_events, get_reader(), flt)

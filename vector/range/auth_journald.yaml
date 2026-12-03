@@ -1,0 +1,65 @@
+# Vector template: sshd auth events (systemd journal) -> security_logs.app_auth_events
+#
+# Deploy on range workload hosts (pseudonym range-app-01). Reads the systemd
+# journal for the ssh unit and keeps only password/publickey auth results;
+# the shipper user must be in the systemd-journal group (handled by the
+# vector_shipper role). Lines that are not auth results (connection noise,
+# disconnects) fail the regex and are dropped by abort — deliberately, they
+# carry no auth signal.
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
+
+sources:
+  sshd_journal:
+    type: journald
+    include_units: ["ssh.service", "sshd.service"]
+
+transforms:
+  parse_sshd_auth:
+    type: remap
+    inputs: [sshd_journal]
+    source: |
+      msg = to_string!(.message)
+      parsed, err = parse_regex(msg, r'^(?<verb>Failed|Accepted) (?<method>\S+) for (?:invalid user )?(?<account>\S+) from (?<src>\S+) port (?<port>[0-9]+)')
+      if err != null {
+        abort
+      }
+      ts = .timestamp
+      .event_id = sha1("app_auth|" + (to_string(ts) ?? "") + "|" + msg)
+      .event_time = ts
+      .ingest_time = now()
+      .source = "app_auth"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-app-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .request_id = ""
+      .flow_id = ""
+      .trace_id = ""
+      .src = parsed.src
+      .src_port = to_int(parsed.port) ?? 0
+      .dst = to_string(.host) ?? ""
+      .dst_port = 22
+      .proto = "tcp"
+      .principal = parsed.account
+      .action = "login"
+      .outcome = if parsed.verb == "Accepted" { "success" } else { "failure" }
+      .bytes_in = 0
+      .bytes_out = 0
+      .auth_method = parsed.method
+      .service = "ssh"
+      evidence_str = join!(["login", " ", parsed.account, " via ssh"], " ")
+      .evidence = truncate(evidence_str, limit: 200)
+      .raw = msg
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "auth-journald-1"
+
+sinks:
+  clickhouse_app_auth:
+    type: clickhouse
+    inputs: [parse_sshd_auth]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: app_auth_events
+    skip_unknown_fields: true

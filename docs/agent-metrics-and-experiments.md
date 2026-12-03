@@ -75,7 +75,7 @@ Correlator ─► result rows ─► alert_incidents ─► review TP/FP/NR
 ```
 
 Дополнительные источники: `audit_events` из auditd/Vector, `agent_tool_calls`,
-n8n workflow events, `assets`, `mcp_tools`, `asset_tool_bindings`; после подключения —
+`assets`, `mcp_tools`, `asset_tool_bindings`; после подключения —
 syslog, Docker/K8s, NGFW/DNS и прикладные журналы. В текущих данных наполнение
 каждого источника проверяется до качественной оценки. Пустой инвентарь и
 неподключённый источник нельзя считать отсутствием угроз.
@@ -105,8 +105,6 @@ N_raw_events_by_source
 
 - auditd `EXECVE` + LiteLLM tool call с одинаковым agent/trace/session даёт один
   расследуемый эпизод вместо двух независимых алертов;
-- n8n execution/node IDs связывают workflow, LiteLLM request и ошибку в одну
-  цепочку, добавляя уровень автоматизации поверх модельного трафика;
 - системный аудит подтверждает процесс, UID, хост и результат действия, которые
   отсутствуют в proxy log;
 - повторы события на host/source уровне схлопываются по stable entity и time
@@ -570,7 +568,7 @@ artifacts/<experiment_id>/
    expiry и отключение бесполезных правил.
 9. **Asset lifecycle** — подтверждение владельца/criticality, деактивация,
    reconciliation с внешним inventory.
-10. **Дополнительные источники** — auditd, n8n, DNS/network, CMDB, MCP inventory;
+10. **Дополнительные источники** — auditd, DNS/network, CMDB, MCP inventory;
     только после оценки покрытия и качества текущих витрин.
 11. **Memory** — sanitized rejected/learned patterns; embeddings только после
     доказанной пользы точного поиска.

@@ -1,0 +1,13 @@
+<!-- Managed by Ansible (role attacker). Ground-truth journal only:
+     short raw retention, no analytics. -->
+<clickhouse>
+    <ttl_move_policy>hot_only</ttl_move_policy>
+    <merge_tree>
+        <remove_rolled_back_parts_immediately>1</remove_rolled_back_parts_immediately>
+    </merge_tree>
+    <!-- Operator-created journal tables should carry
+         TTL event_time + INTERVAL {{ attacker_journal_retention_days }} DAY. -->
+    <logger>
+        <level>warning</level>
+    </logger>
+</clickhouse>

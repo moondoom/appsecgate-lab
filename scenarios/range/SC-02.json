@@ -1,0 +1,83 @@
+{
+  "scenario_id": "SC-02",
+  "version": "1.0.0",
+  "title": "Password spraying to API abuse to bulk DB read to exfiltration",
+  "abstract_chain": ["password_spraying", "api_abuse", "bulk_db_read", "exfiltration"],
+  "crosswalk": {
+    "attck": [
+      {"id": "T1110.003", "name": "Password Spraying", "applies_to": ["password_spraying"]},
+      {"id": "T1213", "name": "Data from Information Repositories", "applies_to": ["api_abuse", "bulk_db_read"]},
+      {"id": "T1041", "name": "Exfiltration Over C2 Channel", "applies_to": ["exfiltration"]}
+    ],
+    "atlas": [],
+    "owasp": [
+      {"id": "API2:2023", "name": "Broken Authentication", "applies_to": ["password_spraying"]},
+      {"id": "API1:2023", "name": "Broken Object Level Authorization", "applies_to": ["api_abuse"]}
+    ]
+  },
+  "preconditions": [
+    "H0-H4 passed; thresholds frozen in manifest",
+    "Separate H5 approval recorded with this scenario_id in scope",
+    "API fixture with seeded test accounts on target-a; postgres fixture populated with synthetic data only",
+    "Exfil destination limited to attacker-host within the registered window"
+  ],
+  "permitted_actions": [
+    "Low-rate authentication attempts against the API fixture using synthetic credentials from the registered list",
+    "Authenticated API reads of synthetic objects, including object-ID enumeration within rate cap",
+    "Bulk read of synthetic rows from the postgres fixture via the application path",
+    "Exfiltration of synthetic data artifacts to attacker-host only"
+  ],
+  "steps": [
+    {
+      "step_id": "SC-02-S1",
+      "action_ref": "password_spraying",
+      "target": "target-a API fixture",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["application_log", "waf_log", "auditd_auth"]
+    },
+    {
+      "step_id": "SC-02-S2",
+      "action_ref": "api_abuse",
+      "target": "target-a API fixture",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["application_log", "waf_log"]
+    },
+    {
+      "step_id": "SC-02-S3",
+      "action_ref": "bulk_db_read",
+      "target": "target-a postgres fixture",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["postgres_log", "application_log"]
+    },
+    {
+      "step_id": "SC-02-S4",
+      "action_ref": "exfiltration",
+      "target": "attacker-host",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["netflow_volume", "router_firewall_log"]
+    }
+  ],
+  "expected_telemetry": [
+    "Authentication failure bursts followed by success in application and WAF logs",
+    "Object-ID enumeration pattern in API access logs",
+    "Bulk query volume anomaly in postgres logs",
+    "Sustained outbound session volume target-a to attacker-host in NetFlow"
+  ],
+  "expected_detection_categories": ["credential_attack", "authorization_abuse", "bulk_data_access", "exfiltration_volume"],
+  "blind_spots": [
+    "Slow spraying below the frozen threshold is only visible as isolated auth failures",
+    "Exfil throttled under the volume baseline may blend with H4 noise"
+  ],
+  "stop_conditions": [
+    "Any attempt against accounts outside the registered synthetic list",
+    "Any exfil destination other than attacker-host",
+    "Rate cap exceeded",
+    "Ground-truth journal write failure"
+  ],
+  "scoring": {
+    "n_steps": 4,
+    "metrics": ["visibility", "atomic_detection", "episode_reconstruction", "prevention", "ttd", "fp_per_hour", "score_x_of_n"],
+    "ttd_budget_seconds": 1800,
+    "fp_per_hour_budget": 1.0
+  }
+}

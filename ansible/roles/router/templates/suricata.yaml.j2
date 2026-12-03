@@ -1,0 +1,78 @@
+# Managed by Ansible (role router). Reduced IDS-mode Suricata config;
+# scan/web/exploit rule classes only.
+%YAML 1.1
+---
+# Management-traffic suppressions (operator SSH jumps, Grafana PG).
+threshold-file: /etc/suricata/threshold.config
+
+vars:
+  address-groups:
+    HOME_NET: "any"
+    EXTERNAL_NET: "any"
+    # Standard server groups the ET Open ruleset references.
+    HTTP_SERVERS: "$HOME_NET"
+    SMTP_SERVERS: "$HOME_NET"
+    SQL_SERVERS: "$HOME_NET"
+    DNS_SERVERS: "$HOME_NET"
+    TELNET_SERVERS: "$HOME_NET"
+    AIM_SERVERS: "$EXTERNAL_NET"
+    DC_SERVERS: "$HOME_NET"
+    DNP3_SERVER: "$HOME_NET"
+    DNP3_CLIENT: "$HOME_NET"
+    MODBUS_CLIENT: "$HOME_NET"
+    MODBUS_SERVER: "$HOME_NET"
+    ENIP_CLIENT: "$HOME_NET"
+    ENIP_SERVER: "$HOME_NET"
+  port-groups:
+    # Standard defaults the ET Open ruleset references; without them
+    # `suricata -T` rejects the signatures.
+    HTTP_PORTS: "80"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: "1521"
+    SSH_PORTS: "22"
+    DNP3_PORTS: "20000"
+    MODBUS_PORTS: "502"
+    FILE_DATA_PORTS: "[$HTTP_PORTS,110,143]"
+    FTP_PORTS: "21"
+    GENEVE_PORTS: "6081"
+    VXLAN_PORTS: "4789"
+    TEREDO_PORTS: "3544"
+    KRB5_PORTS: "88"
+    IKE_PORTS: "500"
+    SIP_PORTS: "5060"
+
+af-packet:
+{% for iface in suricata_af_packet_interfaces %}
+  - interface: {{ iface }}
+    cluster-id: {{ 90 + loop.index }}
+    cluster-type: cluster_flow
+    defrag: true
+{% endfor %}
+{% if not suricata_af_packet_interfaces %}
+  # Interfaces are supplied per host; until then listen on the default
+  # route interface so the service starts (IDS mode, no inline drops).
+  - interface: ens18
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: true
+{% endif %}
+
+outputs:
+  - eve-log:
+      enabled: true
+      filetype: regular
+      filename: /var/log/suricata/eve.json
+      types:
+        - alert
+        - anomaly
+        - http
+        - dns
+
+default-rule-path: /var/lib/suricata/rules
+rule-files:
+{% for rf in suricata_rule_files %}
+  - {{ rf }}
+{% endfor %}
+
+detect-engine:
+  - profile: low

@@ -1,0 +1,146 @@
+---
+- name: Install Python 3.12 toolchain prerequisites
+  ansible.builtin.apt:
+    name:
+      - python3
+      - python3-venv
+      - python3-pip
+    state: present
+    # Isolated segments lose apt egress after bootstrap; refresh the cache
+    # only while the bootstrap window is open (router_bootstrap_egress).
+    update_cache: "{{ router_bootstrap_egress | default(false) }}"
+
+- name: Refuse to install an unverified uv tarball
+  ansible.builtin.assert:
+    that:
+      - uv_sha256 | length > 0
+    fail_msg: >-
+      uv_sha256 is empty. Pin the sha256 of the uv {{ uv_version }} release
+      tarball in inventory/group_vars/attacker.yml.
+
+- name: Download the pinned uv release (checksum-verified)
+  ansible.builtin.get_url:
+    url: "{{ uv_download_url }}"
+    dest: "/tmp/uv-{{ uv_version }}.tar.gz"
+    checksum: "sha256:{{ uv_sha256 }}"
+    mode: "0644"
+
+- name: Unpack the pinned uv release
+  ansible.builtin.unarchive:
+    src: "/tmp/uv-{{ uv_version }}.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    extra_opts:
+      - --strip-components=1
+      - --wildcards
+      - "*/uv"
+      - "*/uvx"
+
+- name: Refuse to run an unpinned journal image
+  ansible.builtin.assert:
+    that:
+      - attacker_journal_image_digest | length > 0
+    fail_msg: >-
+      attacker_journal_image_digest is empty. Pin the ClickHouse journal
+      image digest in inventory/group_vars/attacker.yml.
+
+- name: Journal data directory
+  ansible.builtin.file:
+    path: "{{ attacker_journal_data_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Run the ground-truth ClickHouse journal (capped RAM, short retention)
+  community.docker.docker_container:
+    name: attacker-journal
+    # Digest-only reference: it matches the local RepoDigests entry, so an
+    # already-pulled image never triggers a registry call (egress is closed
+    # after bootstrap). A name:tag@digest ref would always try to re-pull.
+    image: "{{ attacker_journal_image }}@{{ attacker_journal_image_digest }}"
+    restart_policy: unless-stopped
+    memory: "{{ attacker_journal_memory }}"
+    published_ports:
+      - "127.0.0.1:8123:8123"
+    volumes:
+      - "{{ attacker_journal_data_dir }}:/var/lib/clickhouse"
+      - "{{ playbook_dir }}/../roles/attacker/files/journal-retention.xml:/etc/clickhouse-server/config.d/journal-retention.xml:ro"
+    env:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+
+# --- ARTEX attacker stack (BaaRai fork, pinned; see group_vars) ---
+
+- name: Refuse an unpinned or unreachable ARTEX checkout
+  ansible.builtin.assert:
+    that:
+      - artex_commit | length == 40
+      - artex_llm_base_url | length > 0
+      - artex_llm_model | length > 0
+    fail_msg: >-
+      artex_commit must be a full 40-char SHA and artex_llm_base_url /
+      artex_llm_model must point at the Bifrost egress-proxy. Pin them in
+      inventory/group_vars/attacker.yml; direct provider egress from
+      attacker-vlan is forbidden.
+
+- name: Verify the pre-staged ARTEX source is at the pinned commit
+  ansible.builtin.command:
+    cmd: git -C {{ artex_src_dir }} rev-parse HEAD
+  register: artex_head
+  changed_when: false
+  failed_when: artex_head.stdout != artex_commit
+
+- name: Render the ARTEX compose env (0600, secrets from ansible/secrets.yml)
+  ansible.builtin.template:
+    src: artex.env.j2
+    dest: "{{ artex_src_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Publish Postgres for the detector's Grafana (attacker-vlan only)
+  ansible.builtin.template:
+    src: docker-compose.override.yml.j2
+    dest: "{{ artex_src_dir }}/docker-compose.override.yml"
+    owner: root
+    group: root
+    mode: "0640"
+
+- name: Check whether the pinned ARTEX images already exist
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ item }}:local"
+      - --format
+      - "{{ '{{.Id}}' }}"
+  loop:
+    - artex
+    - artex-runner
+    - artex-worker
+    - artex-egress-proxy
+  register: artex_local_images
+  failed_when: false
+  changed_when: false
+
+- name: Build the pinned ARTEX images locally
+  community.docker.docker_compose_v2:
+    project_src: "{{ artex_src_dir }}"
+    profiles:
+      - build-only
+    build: always
+  # Rebuilds fetch base-image metadata from the registry mirror: with the
+  # bootstrap egress window closed that times out. Build only when an image
+  # is missing (or artex_force_build=true with the window open).
+  when: >-
+    artex_force_build | bool or
+    artex_local_images.results | selectattr('rc', 'ne', 0) | list | count > 0
+  environment:
+    "{{ { 'HTTPS_PROXY': artex_build_proxy, 'HTTP_PROXY': artex_build_proxy } if artex_build_proxy | length > 0 else {} }}"
+
+- name: Run the ARTEX attacker stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ artex_src_dir }}"
+    state: present

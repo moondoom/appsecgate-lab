@@ -69,7 +69,7 @@ for practicing autonomous auditing. Not production — use at your own risk!
 
 ## What it is
 
-An 11-service `docker compose` stack plus a Python agent (`agent/`):
+A 10-service `docker compose` stack plus a Python agent (`agent/`):
 
 - **LiteLLM** — LLM-model proxy and traffic source.
 - **Postgres** — LiteLLM's internal database: virtual keys, teams, budgets and Admin UI CRUD.
@@ -78,7 +78,6 @@ An 11-service `docker compose` stack plus a Python agent (`agent/`):
 - **Prometheus + Grafana + node-exporter + cAdvisor + GPU-exporter** — stand metrics.
 - **Presidio** — PII filtering before incident context is persisted.
 - **Vector** *(profile `audit`)* — auditd log parsing.
-- **n8n** *(profile `automation`)* — optional scheduled LLM workflows and workload generation.
 
 ## Quick start
 
@@ -103,7 +102,6 @@ Default ports:
 | Presidio | `5002` |
 | node-exporter / cAdvisor / GPU | `9100` / `8080` / `9835` |
 | agent-observer metrics | `9101` |
-| n8n *(optional, loopback only)* | `5678` |
 
 > The `postgres` service (LiteLLM internal DB — virtual keys, teams, budgets,
 > Admin UI CRUD) stays inside `llm-net` and is not exposed to the host.
@@ -113,7 +111,6 @@ Default ports:
 | Command | What it does |
 | :--- | :--- |
 | `make up` / `down` / `ps` / `logs` | compose lifecycle |
-| `make up-automation` | start optional n8n with its `automation` profile |
 | `make ch-init` / `ch-shell` | ClickHouse: init scripts, client |
 | `make load-rules` | load static rules into `alert_rules` |
 | `make observe` / `correlate` / `propose` | single-run agent modules |
@@ -123,25 +120,21 @@ Default ports:
 | `make smoke` | end-to-end stack check |
 | `make check` | ruff + mypy + pytest before commit |
 
-## Optional n8n automation
+## Pentest range (draft)
 
-Set an independent random `N8N_ENCRYPTION_KEY` in `.env`, then start only the
-optional service with `make up-automation`. n8n uses its own SQLite database in
-the `n8n-data` volume and is not started by the default `make up`.
+The closed-loop detection range is specified in
+[the design](docs/pentest-range-design.md) and
+[the infrastructure test plan](docs/pentest-range-test-plan.md). It includes
+seven machine-readable scenarios under `scenarios/range/`, range telemetry
+schemas and Vector templates, and deterministic correlation rules 11–18.
 
-The editor listens on the lab host loopback interface (`127.0.0.1:5678`). For
-remote access, use an SSH tunnel instead of exposing it publicly:
-
-```bash
-ssh -L 5678:127.0.0.1:5678 appsecgate-lab
-```
-
-Create the owner account on first login. Configure a dedicated LiteLLM virtual
-key in an n8n credential and use `http://litellm:4000/v1` inside workflows; do
-not connect workflows directly to Ollama. `N8N_BLOCK_ENV_ACCESS_IN_NODE=true`
-prevents workflows from reading container secrets through expressions.
-ClickHouse execution-event ingestion is a separate step and is not enabled by
-merely starting n8n.
+Terraform configurations for Proxmox and Yandex Cloud live under `terraform/`.
+They create the compute and baseline cloud-init only; application bootstrap,
+remote schema changes, and attack runs are separate approved operations. Real
+inventory, tfvars, provider plugins, and Terraform state are gitignored. See
+[the Terraform guide](terraform/README.md) for the user-driven
+`init → plan → apply` workflow. Nothing in the range has been deployed by this
+repository change.
 
 ## Remote debugging
 
@@ -164,11 +157,13 @@ managed `.env.lab` mapping, local-agent setup, and a read-only SSH example.
 ├── agent/                  # Python agent (uv, Python 3.12)
 │   ├── src/agent/          # cli, config, db, metrics, observer/normalize
 │   └── tests/              # pytest (normalization and more)
-├── clickhouse/init/        # 8 SQL scripts: DBs, users, tables, functions, rules, derived views
-├── litellm/ prometheus/ vector/ grafana/  # service configs
-├── rules/static/           # 10 static SQL correlation rules
-├── docs/                   # decisions, MCP skill, remote debugging
-└── docker-compose.yml      # 11 services
+├── clickhouse/init/        # SQL: DBs, users, telemetry, rules, derived views, UI
+├── litellm/ prometheus/ vector/ grafana/  # service configs and range Vector templates
+├── rules/static/           # 18 static SQL correlation rules
+├── scenarios/range/        # Versioned machine-readable attack/benign scenarios
+├── terraform/              # Proxmox/Yandex range environments and modules
+├── docs/                   # decisions, range design/test plan, remote debugging
+└── docker-compose.yml      # detector/model gateway services
 ```
 
 ## Dashboards (Grafana)

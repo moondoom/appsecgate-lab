@@ -46,6 +46,18 @@ model_list:
       max_input_tokens: 28672  # Лимит на вход (оставляем запас под ответ)
       max_output_tokens: 4096
 
+  - model_name: "ollama/gemma4:q3-26b"
+    litellm_params:
+      model: "ollama/hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q3_K_M"
+      api_base: "os.environ/OLLAMA_API_BASE"
+      supports_function_calling: true
+      num_ctx: 131072
+    model_info:
+      input_cost_per_token: 0.0000001
+      output_cost_per_token: 0.0000002
+      max_tokens: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
 
 
   - model_name: "p/deepseek-v4-flash"
@@ -75,11 +87,12 @@ model_list:
       model: "openai/deepseek/deepseek-v4.1-flash"
       api_base: "os.environ/OAI_PROVIDER_2_API_BASE"
       api_key: "os.environ/OAI_PROVIDER_2_API_KEY"
+      supports_function_calling: true
     model_info:
-      # Стоимость можно не указывать, если она есть во встроенной карте LiteLLM
-      # Но для гарантии корректного spend в ClickHouse лучше задать явно
-      input_cost_per_token: 0.0000006
-      output_cost_per_token: 0.0000018
+      # ProxyAPI tariffs (RUB, VAT incl.): 26.07 in / 100.25 out per 1M tokens.
+      # Converted at the planned 90 RUB/USD rate; reasoning tokens bill as output.
+      input_cost_per_token: 0.0000002897
+      output_cost_per_token: 0.000001114
 
 
 

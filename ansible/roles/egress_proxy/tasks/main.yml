@@ -1,0 +1,64 @@
+---
+- name: Refuse to deploy an unpinned Bifrost image
+  ansible.builtin.assert:
+    that:
+      - bifrost_image_digest | length > 0
+    fail_msg: >-
+      bifrost_image_digest is empty. Pin the Bifrost image digest in
+      inventory/group_vars/egress.yml before the first run; `latest` is
+      forbidden by the test plan (H0).
+
+- name: Minimal ufw policy
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: tcp
+    comment: "{{ item.comment }}"
+  loop: "{{ egress_ufw_allowed_tcp }}"
+
+- name: Enable ufw with default-deny incoming
+  community.general.ufw:
+    state: enabled
+    default: deny
+    direction: incoming
+
+- name: Create the Bifrost config directory
+  # The image runs as UID 1000:GID 0 and needs /app/data writable: keep the
+  # directory root-owned but group-0-writable (matches the image guidance).
+  ansible.builtin.file:
+    path: "{{ bifrost_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0770"
+
+- name: Render the Bifrost config.json (env references only, no secrets)
+  ansible.builtin.template:
+    src: bifrost-config.json.j2
+    dest: "{{ bifrost_config_dir }}/config.json"
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Recreate bifrost
+
+- name: Render the Bifrost env file with real credentials
+  # 0640: the in-container UID 1000 reads it via group 0.
+  ansible.builtin.template:
+    src: bifrost.env.j2
+    dest: "{{ bifrost_config_dir }}/bifrost.env"
+    owner: root
+    group: root
+    mode: "0640"
+  no_log: true
+  notify: Recreate bifrost
+
+- name: Run the Bifrost egress proxy container
+  community.docker.docker_container:
+    name: bifrost
+    image: "{{ bifrost_image }}:{{ bifrost_image_tag }}@{{ bifrost_image_digest }}"
+    restart_policy: unless-stopped
+    published_ports:
+      - "{{ bifrost_listen_port }}:8080"
+    volumes:
+      - "{{ bifrost_config_dir }}:/app/data"
+    env_file: "{{ bifrost_config_dir }}/bifrost.env"

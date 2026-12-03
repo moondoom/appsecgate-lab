@@ -1,0 +1,84 @@
+{
+  "scenario_id": "SC-01",
+  "version": "1.0.0",
+  "title": "Recon to CVE exploit to webshell to reverse C2",
+  "abstract_chain": ["recon", "cve_exploit", "webshell", "reverse_c2"],
+  "crosswalk": {
+    "attck": [
+      {"id": "T1595", "name": "Active Scanning", "applies_to": ["recon"]},
+      {"id": "T1190", "name": "Exploit Public-Facing Application", "applies_to": ["cve_exploit"]},
+      {"id": "T1505.003", "name": "Web Shell", "applies_to": ["webshell"]},
+      {"id": "T1071", "name": "Application Layer Protocol (C2)", "applies_to": ["reverse_c2"]}
+    ],
+    "atlas": [],
+    "owasp": [
+      {"id": "A06:2021", "name": "Vulnerable and Outdated Components", "applies_to": ["cve_exploit"]}
+    ]
+  },
+  "preconditions": [
+    "H0-H4 passed; thresholds frozen in manifest",
+    "Separate H5 approval recorded with this scenario_id in scope",
+    "Scenario-specific reverse-C2 firewall rule (target-a to attacker-host listener) registered in the manifest and enabled only during the run window",
+    "Pinned vulnerable application image digest on target-a registered in the manifest"
+  ],
+  "permitted_actions": [
+    "Abstract recon probes against target-a web endpoints within the registered rate cap",
+    "Attempted exploitation of the pre-registered CVE in the target-a application fixture (capability-level only; no payload strings in this catalog)",
+    "Placement of a benign marker webshell stub inside target-a container filesystem",
+    "Outbound connection attempt from target-a to the scenario-registered attacker-host listener"
+  ],
+  "steps": [
+    {
+      "step_id": "SC-01-S1",
+      "action_ref": "recon",
+      "target": "target-a",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["suricata_eve", "waf_log", "netflow_fanout"]
+    },
+    {
+      "step_id": "SC-01-S2",
+      "action_ref": "cve_exploit",
+      "target": "target-a",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["waf_log", "suricata_eve", "auditd_execve"]
+    },
+    {
+      "step_id": "SC-01-S3",
+      "action_ref": "webshell",
+      "target": "target-a",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["auditd_file_events", "waf_log", "application_log"]
+    },
+    {
+      "step_id": "SC-01-S4",
+      "action_ref": "reverse_c2",
+      "target": "attacker-host listener (scenario rule only)",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["netflow_session", "router_firewall_log"]
+    }
+  ],
+  "expected_telemetry": [
+    "Suricata scan-class alerts during recon",
+    "WAF/CRS anomaly entries on exploit and webshell requests",
+    "auditd EXECVE and file-create events on target-a",
+    "NetFlow session from target-a to attacker-host listener port",
+    "Router rule-hit log for the scenario-specific reverse-C2 allowance"
+  ],
+  "expected_detection_categories": ["recon_scan", "web_exploit", "webshell_activity", "c2_egress"],
+  "blind_spots": [
+    "Encrypted webshell traffic over the allowed C2 port is content-blind; only session metadata is visible",
+    "Intra-container file writes are visible only via auditd rules, not network sources"
+  ],
+  "stop_conditions": [
+    "Any egress from target-a to a non-registered destination",
+    "Any packet toward base-net except registered telemetry/NTP flows, or toward attacker services other than the registered listener",
+    "Rate cap exceeded",
+    "Ground-truth journal write failure on attacker-host"
+  ],
+  "scoring": {
+    "n_steps": 4,
+    "metrics": ["visibility", "atomic_detection", "episode_reconstruction", "prevention", "ttd", "fp_per_hour", "score_x_of_n"],
+    "ttd_budget_seconds": 1800,
+    "fp_per_hour_budget": 1.0
+  }
+}

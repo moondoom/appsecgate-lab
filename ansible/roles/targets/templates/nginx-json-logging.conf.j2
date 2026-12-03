@@ -1,0 +1,6 @@
+# Managed by Ansible (role targets). JSON access log for the Vector
+# http_access shipper (vector/range/http_access.yaml expects the fields
+# below, with `time` in ISO 8601 for parse_timestamp("%+")).
+# escape=json keeps quotes/control chars in URIs and user agents valid JSON.
+log_format vector_json escape=json '{"time":"$time_iso8601","remote_addr":"$remote_addr","remote_user":"$remote_user","host":"$host","method":"$request_method","uri":"$request_uri","status":"$status","request_length":"$request_length","bytes_sent":"$bytes_sent","http_user_agent":"$http_user_agent","request_id":"$request_id","upstream_port":"$server_port"}';
+access_log /var/log/nginx/access.json vector_json;

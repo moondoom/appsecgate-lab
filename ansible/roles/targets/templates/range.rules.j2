@@ -1,0 +1,5 @@
+# Managed by Ansible (role targets). Range auditd rule set:
+# execve, identity files, denied access.
+{% for rule in auditd_rules %}
+{{ rule }}
+{% endfor %}

@@ -19,3 +19,21 @@ datasources:
       username: grafana
     secureJsonData:
       password: ${GRAFANA_CH_PASS}
+
+  # ARTEX attack journal on attacker-host (read-only grafana_ro role).
+  # Reachable only from lab-detector through the range router; the route and
+  # nftables rule are managed by playbooks/range-run.yml and the router role.
+  - name: ARTEX attack journal
+    uid: PSQLARTEXATTACK01
+    type: postgres
+    access: proxy
+    url: ${ARTEX_PG_HOST}:5432
+    user: grafana_ro
+    jsonData:
+      database: artex
+      sslmode: disable
+      postgresVersion: 1600
+      maxOpenConns: 10
+      connMaxLifetime: 14400
+    secureJsonData:
+      password: ${ARTEX_PG_RO_PASS}

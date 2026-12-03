@@ -43,9 +43,10 @@ needed, save the same placeholder block as `.env.lab.example` manually too.
 
 ```bash
 LAB_HOST_ALIAS=appsecgate-lab
-LAB_SSH_HOST="<lab-host>"
-LAB_SSH_USER=""
-LAB_PROJECT_DIR="~/appsecgate-lab"
+LAB_SSH_HOST=<lab-host>
+LAB_SSH_USER=
+LAB_PROJECT_DIR=~/appsecgate-lab
+TF_ENV=proxmox
 
 LAB_LITELLM_URL="http://<lab-host>:4000/v1"
 LAB_PROMETHEUS_URL="http://<lab-host>:9090"
@@ -56,9 +57,25 @@ LAB_AGENT_METRICS_URL="http://<lab-host>:9101/metrics"
 ```
 
 Leave `LAB_SSH_USER` empty when the local SSH configuration already selects
-the user. The real RFC1918 address, SSH user, and credentials must not be
-added to tracked files. The working `.env` remains a separate secret store and
-must not be read or edited by agents.
+the user. Keep `TF_ENV` unquoted: Make reads it directly from `.env.lab`, while
+the synchronization recipe sources the same file through the shell. The real
+RFC1918 address, SSH user, and credentials must not be added to tracked files.
+The working `.env` remains a separate secret store and must not be read or
+edited by agents.
+
+## One-way project synchronization
+
+Preview and then pull the remote project into the repository root:
+
+```bash
+make sync-pull DRY_RUN=1
+make sync-pull
+```
+
+The command uses `LAB_SSH_HOST`, optional `LAB_SSH_USER`, and
+`LAB_PROJECT_DIR` from `.env.lab`. It mirrors remote deletions but preserves
+local `.env`, `.env.lab`, Terraform variable files, state, provider plugins,
+and `inventory.local.json`. It never adds `--delete-excluded`.
 
 ## Local agent execution
 

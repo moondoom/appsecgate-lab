@@ -1,0 +1,61 @@
+# Vector template: network/syslog inputs -> security_logs.firewall_events
+#
+# Listens for RFC 3164/RFC 5424 syslog from range firewall devices
+# (pseudonym range-fw-01). Environment placeholders (e.g.
+# ${FIREWALL_SYSLOG_PORT}) are substituted at deploy time; see README.md.
+# Records with an unparseable timestamp fail the remap and are dropped with
+# an error metric — no silent fallback to now().
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
+
+sources:
+  firewall_syslog:
+    type: syslog
+    address: 0.0.0.0:${FIREWALL_SYSLOG_PORT}
+    mode: udp
+
+transforms:
+  parse_firewall:
+    type: remap
+    inputs: [firewall_syslog]
+    source: |
+      raw_input = to_string(.message) ?? ""
+      .event_id = sha1("firewall|" + raw_input + "|" + to_string!(.timestamp))
+      .event_time = parse_timestamp!(.timestamp, "%+")
+      .ingest_time = now()
+      .source = "firewall"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-fw-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .request_id = ""
+      .flow_id = ""
+      .trace_id = ""
+      kv = parse_key_value(raw_input) ?? {}
+      .src = to_string(kv.src) ?? ""
+      .src_port = to_int(kv.src_port) ?? 0
+      .dst = to_string(kv.dst) ?? ""
+      .dst_port = to_int(kv.dst_port) ?? 0
+      .proto = to_string(kv.proto) ?? ""
+      .principal = to_string(kv.user) ?? ""
+      act = to_string(kv.action) ?? "unknown"
+      .action = act
+      .outcome = if act == "accept" || act == "pass" { "success" } else { "failure" }
+      .bytes_in = 0
+      .bytes_out = 0
+      .rule_name = to_string(kv.rule) ?? ""
+      .iface = to_string(kv.iface) ?? ""
+      .evidence = truncate(raw_input, limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "firewall-syslog-1"
+
+sinks:
+  clickhouse_firewall:
+    type: clickhouse
+    inputs: [parse_firewall]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: firewall_events
+    skip_unknown_fields: true

@@ -1,0 +1,80 @@
+---
+# Router (range-router) declarative configuration.
+# The nftables ruleset is rendered from router_rules and validated with
+# `nft -c -f` before anything is loaded.
+#
+# Kernel interface names come from the Terraform NIC order (base-net first,
+# then attacker-vlan, target-a-vlan, target-b-vlan) — deterministic for the
+# cloud template:
+#   eth0 = base-net, eth1 = attacker-vlan, eth2 = target-a-vlan,
+#   eth3 = target-b-vlan
+# Verified on the deployed VM (`ip -4 addr`). Range segments share one list:
+# nftables, dnsmasq, Suricata and softflowd all consume it.
+router_range_ifaces:
+  - eth1
+  - eth2
+  - eth3
+
+# Bootstrap-only forward window (tcp 80/443 from range segments to base-net
+# for apt/registry pulls). Default false; enable with
+# `-e router_bootstrap_egress=true` for the initial bootstrap run, then
+# re-run without it to close the range again.
+router_bootstrap_egress: false
+
+# Declarative rule list; each entry renders one nftables statement inside
+# the forward chain. Policies come from docs/pentest-range-test-plan.md §3.
+# NTP to the router itself is handled by the input chain (udp 123 accept).
+router_rules:
+  # Targets -> lab-detector telemetry (Vector -> ClickHouse) only.
+  - { name: "target-a to detector clickhouse", iifname: "eth2", oifname: "eth0", ip_daddr: "{{ lab_detector_address }}", tcp_dport: 8123, action: "accept" }
+  - { name: "target-b to detector clickhouse", iifname: "eth3", oifname: "eth0", ip_daddr: "{{ lab_detector_address }}", tcp_dport: 8123, action: "accept" }
+  # Attacker -> egress-proxy (Bifrost) only; registered target ports are
+  # added per scenario by the operator, never by default.
+  - { name: "attacker to egress-proxy bifrost", iifname: "eth1", oifname: "eth0", ip_daddr: "{{ hostvars['egress-proxy']['ansible_host'] }}", tcp_dport: 8080, action: "accept" }
+  # Registered attack path: attacker-vlan -> fixture ports on both targets
+  # (mirrors security_logs.range_allowed_flows "registered target" rows).
+  - { name: "attacker to target-a fixtures", iifname: "eth1", oifname: "eth2", ip_daddr: "{{ hostvars['target-a']['ansible_host'] }}", tcp_dport: "{ 80, 3000, 8080 }", action: "accept" }
+  - { name: "attacker to target-b fixtures", iifname: "eth1", oifname: "eth3", ip_daddr: "{{ hostvars['target-b']['ansible_host'] }}", tcp_dport: "{ 80, 3000, 8080 }", action: "accept" }
+  # Detector -> attacker ARTEX Postgres: read-only Grafana analytics
+  # (grafana_ro role, created by playbooks/range-run.yml).
+  - { name: "detector to attacker artex postgres", iifname: "eth0", oifname: "eth1", ip_daddr: "{{ hostvars['attacker-host']['ansible_host'] }}", tcp_dport: 5432, action: "accept" }
+
+# Suricata runs in IDS mode with a reduced ruleset (scan/web/exploit),
+# watching only the range segments (base-net management traffic excluded).
+suricata_af_packet_interfaces: "{{ router_range_ifaces }}"
+suricata_rule_files:
+  - emerging-scan.rules
+  - emerging-web_server.rules
+  - emerging-web_specific_apps.rules
+  - emerging-exploit.rules
+
+# softflowd NetFlow v9 export: Vector 0.51 has no netflow source (verified
+# with `vector list`), so each range interface exports to a local GoFlow2
+# collector (one UDP loopback port per interface, tagged by file name).
+# GoFlow2 streams JSONL straight to /var/log/flow/<zone>.jsonl via systemd
+# StandardOutput=append: — no capture files, no cron export.
+# Pinned GoFlow2 release (static binary, checksum-verified on install).
+goflow2_download_url: "https://github.com/netsampler/goflow2/releases/download/v2.2.7/goflow2-2.2.7-linux-amd64"
+goflow2_sha256: "63d3bb6c4e458f56ae3268eac74979da1fee0cea5342362295e7d587784af14b"
+
+softflowd_collectors:
+  eth1: { port: 2055, zone: attacker-vlan }
+  eth2: { port: 2056, zone: target-a-vlan }
+  eth3: { port: 2057, zone: target-b-vlan }
+
+# Router shipper: Suricata EVE from the local sensor, NetFlow JSONL from the
+# local GoFlow2 collectors, and the heartbeat. Zone "router": the host sits on
+# base-net but observes the range segments; range-vlan zoning of flows comes
+# from src_zone in the flow export, not from this fallback.
+vector_env:
+  CLICKHOUSE_HOST: "{{ lab_detector_address }}"
+  VECTOR_CH_USER: vector
+  VECTOR_HEARTBEAT_SOURCE: "{{ range_role }}"
+  VECTOR_SOURCE_HOST: "{{ inventory_hostname }}"
+  VECTOR_SOURCE_ZONE: "router"
+  VECTOR_PARSER_VERSION: "1"
+
+vector_configs:
+  - suricata_eve.yaml
+  - flow_logs.yaml
+  - heartbeats.yaml

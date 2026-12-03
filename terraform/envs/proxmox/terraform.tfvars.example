@@ -1,0 +1,69 @@
+# Documentation-only example values (RFC 5737 TEST-NET ranges, example.com).
+# Copy to terraform.tfvars (gitignored) and fill in real values locally.
+
+proxmox_endpoint   = "https://pve.example.com:8006/"
+proxmox_api_token  = "terraform@pve!terraform=00000000-0000-0000-0000-000000000000"
+proxmox_ssh_username = "root"
+proxmox_insecure   = true
+
+node_name             = "pve-node-1"
+datastore_id          = "local-lvm"
+snippets_datastore_id = "local"
+
+debian_template_id = 9000
+ubuntu_template_id = 9001
+
+bridges = {
+  base_net      = "vmbr0"
+  attacker_vlan = "vmbr1"
+  target_a_vlan = "vmbr2"
+  target_b_vlan = "vmbr3"
+}
+
+# Null entries mean untagged; example tags below are documentation-only.
+vlan_ids = {
+  attacker_vlan = 101
+  target_a_vlan = 102
+  target_b_vlan = 103
+}
+
+# RFC 5737 documentation prefixes; replace with real addresses via gitignored
+# tfvars when generating inventory.local.json. Null = DHCP for plain hosts;
+# the router block is mandatory (static address per transited segment) and
+# matches segment_gateways below — range-router IS the gateway of each
+# isolated segment.
+host_ipv4 = {
+  lab_detector  = "192.0.2.10/25"
+  egress_proxy  = "192.0.2.11/25"
+  attacker_host = "198.51.100.10/24"
+  target_a      = "203.0.113.10/24"
+  target_b      = "192.0.2.130/25"
+  router = {
+    base_net      = "192.0.2.1/25"
+    attacker_vlan = "198.51.100.1/24"
+    target_a_vlan = "203.0.113.1/24"
+    target_b_vlan = "192.0.2.129/25"
+  }
+}
+
+# Default route for range-router itself (lab upstream on base-net), needed
+# for first-boot package installation and NTP. Null = no default route.
+router_default_gateway = "192.0.2.126"
+
+# Gateways per segment (the range-router appliance addresses in practice).
+segment_gateways = {
+  base_net      = "192.0.2.1"
+  attacker_vlan = "198.51.100.1"
+  target_a_vlan = "203.0.113.1"
+  target_b_vlan = "192.0.2.129"
+}
+
+lab_detector_data_disk_gb = null
+
+ssh_public_keys = [
+  "ssh-ed25519 AAAA...replace-me lab-key",
+]
+
+# Managed = false inventory entries; keep real addresses out of tracked files.
+range_controller_address = "192.0.2.20"
+model_host_address       = "192.0.2.30"

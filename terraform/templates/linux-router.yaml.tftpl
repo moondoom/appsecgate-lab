@@ -1,0 +1,88 @@
+#cloud-config
+# Cloud-init for a Linux network appliance (router / network sensor).
+# Provides L3 forwarding between the range segments; the full filtering
+# policy (deny egress from target-vlan etc.) is applied by
+# bootstrap/experiment tooling on top of this base, per
+# docs/pentest-range-design.md.
+#
+# First-boot ordering matters: cloud-init installs packages (which requires
+# network egress through the management interface) BEFORE runcmd enables the
+# restrictive nftables policy, so provisioning never starves itself.
+hostname: ${hostname}
+manage_etc_hosts: true
+timezone: ${timezone}
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - nftables
+  - chrony
+  - auditd
+%{ if install_qemu_agent ~}
+  - qemu-guest-agent
+%{ endif ~}
+%{ if install_ids ~}
+  - suricata
+  - softflowd
+%{ endif ~}
+
+users:
+  - name: ${admin_user}
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for key in ssh_public_keys ~}
+      - ${key}
+%{ endfor ~}
+
+write_files:
+  - path: /etc/sysctl.d/90-lab-router.conf
+    permissions: "0644"
+    content: |
+      net.ipv4.ip_forward=1
+      net.ipv6.conf.all.forwarding=1
+  - path: /etc/nftables.conf
+    permissions: "0640"
+    content: |
+      #!/usr/sbin/nft -f
+      flush ruleset
+
+      table inet filter {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif "lo" accept
+          ct state established,related accept
+          tcp dport 22 accept
+          counter log prefix "lab-router-input-drop "
+        }
+        chain forward {
+          type filter hook forward priority 0; policy drop;
+          ct state established,related accept
+          # Forwarding starts closed on purpose. The experiment's filtering
+          # policy (see pentest-range-design section 2) is installed by
+          # bootstrap and opens only the registered inter-segment paths;
+          # until then this appliance forwards nothing.
+          counter log prefix "lab-router-forward-drop "
+        }
+        chain output {
+          type filter hook output priority 0; policy accept;
+        }
+      }
+
+runcmd:
+  - sysctl --system
+  - systemctl enable --now chrony
+  - systemctl enable --now auditd
+%{ if install_qemu_agent ~}
+  - systemctl enable --now qemu-guest-agent
+%{ endif ~}
+%{ if install_ids ~}
+  # Suricata and softflowd ship with package defaults only: both stay
+  # disabled until bootstrap installs the reduced ruleset / NetFlow export
+  # config (docs/pentest-range-test-plan.md section 2.2).
+  - systemctl disable --now suricata
+  - systemctl disable --now softflowd
+%{ endif ~}
+  - systemctl enable --now nftables

@@ -1,0 +1,11 @@
+# Managed by Ansible (role router). GoFlow2 streams JSONL appended by
+# systemd (StandardOutput=append:); Vector tails the files and takes the
+# zone from the file name. copytruncate keeps shipper offsets valid.
+/var/log/flow/*.jsonl {
+    daily
+    rotate 7
+    missingok
+    notifempty
+    copytruncate
+    compress
+}

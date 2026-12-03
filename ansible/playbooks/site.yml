@@ -1,0 +1,62 @@
+---
+# H0 application bootstrap for the pentest range (idempotent).
+# Ansible runs in a pinned Docker image (see ansible/docker/Dockerfile):
+#
+#   make ansible-image       # build the local image once (never pushed)
+#   make ansible-inventory   # refresh gitignored inventory.local.json
+#   make ansible-check       # local-only validation
+#   make ansible-plan        # --check --diff against the range
+#   make ansible-run APPROVE=ansible-run
+#
+# ansible-core is NOT an agent dependency; for non-Docker local runs use
+# `pipx install ansible-core` as an operator prereq.
+
+- name: Router dataplane first (nftables NAT, dnsmasq, Suricata, softflowd)
+  # The router provides NAT, DNS and the bootstrap egress window — every
+  # other range host needs it before its first apt run.
+  hosts: router
+  tags: [router]
+  roles:
+    - router
+
+- name: Base packages and time sync
+  hosts: router:detector:egress:attacker:targets
+  tags: [common]
+  roles:
+    - common
+
+- name: Docker on container hosts
+  hosts: detector:egress:attacker:targets
+  tags: [common, docker]
+  roles:
+    - docker_host
+
+- name: Detector stack
+  hosts: detector
+  tags: [detector]
+  roles:
+    - detector
+
+- name: Vector shippers on the router and targets
+  hosts: router:targets
+  tags: [vector]
+  roles:
+    - vector_shipper
+
+- name: Egress proxy (Bifrost)
+  hosts: egress
+  tags: [egress]
+  roles:
+    - egress_proxy
+
+- name: Attacker toolchain and journal
+  hosts: attacker
+  tags: [attacker]
+  roles:
+    - attacker
+
+- name: Target fixtures and auditd
+  hosts: targets
+  tags: [targets]
+  roles:
+    - targets

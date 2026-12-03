@@ -4,6 +4,9 @@
 # Local non-secret mapping for the remote laboratory
 .env.lab
 
+# Real infrastructure inventory (private, pseudonym mapping)
+docs/inventory.md
+
 # Python
 __pycache__/
 *.pyc
@@ -20,6 +23,21 @@ agent/.venv/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# Terraform: local state, credentials, provider plugins and real inventory
+/.terraform/
+terraform/**/.terraform/
+terraform/**/*.tfstate
+terraform/**/*.tfstate.*
+terraform/**/*.tfvars
+!terraform/**/*.tfvars.example
+terraform/**/inventory*.json
+terraform/**/inventory*.yaml
+
+# Ansible: local secrets, operator env and known-hosts
+ansible/.env
+ansible/secrets.yml
+ansible/.known_hosts
 
 # Docker
 *.tar
@@ -40,3 +58,6 @@ Thumbs.db
 *.log
 # NiceGUI runtime storage (local UI sessions)
 .nicegui/
+
+# Last ARTEX run id (range-run-new/range-run-end)
+.range-run-id

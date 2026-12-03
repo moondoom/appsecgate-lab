@@ -1,0 +1,5 @@
+# Managed by Ansible (role router). softflowd instance for one range
+# interface; NetFlow v9 export to the local GoFlow2 collector for this
+# interface's zone (see softflowd_collectors in group_vars/router.yml).
+interface='{{ item }}'
+options='-n 127.0.0.1:{{ softflowd_collectors[item].port }} -v 9'

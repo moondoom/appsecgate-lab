@@ -1,0 +1,183 @@
+# Vector template: auditd audit.log -> security_logs.host_container_events
+#
+# Deploy on range workload hosts running auditd (pseudonym range-host-01).
+# Parses the SYSCALL/EXECVE record pair of every audited event and merges
+# the two lines by audit serial with the `reduce` transform; all other
+# record types (CWD, PATH, PROCTITLE, ...) are dropped. audit.log must be
+# readable by the shipper user (auditd.conf `log_group = adm`, shipper user
+# in the adm group — handled by the vector_shipper role).
+# argv is unrolled to a0..a7: VRL has no loops, and reverse-shell/forwarding
+# command lines the detection rules match on fit well within eight args.
+# Records with an unparseable header fail the remap and are dropped with an
+# error metric — never silently re-timestamped.
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
+
+sources:
+  audit_file:
+    type: file
+    include: ["/var/log/audit/audit.log"]
+    ignore_checkpoints: false
+
+transforms:
+  split_records:
+    type: remap
+    inputs: [audit_file]
+    source: |
+      parsed, err = parse_regex(to_string!(.message), r'^type=(?<rtype>[A-Z]+) msg=audit\((?<sec>[0-9]+)\.(?<ms>[0-9]+):(?<serial>[0-9]+)\): (?<rest>.*)$')
+      if err != null || !includes(["SYSCALL", "EXECVE"], parsed.rtype) {
+        abort
+      }
+      kv = parse_key_value!(parsed.rest)
+      .serial = parsed.serial
+      sec = to_int!(parsed.sec)
+      ms = to_int(parsed.ms) ?? 0
+      # Carry epoch ms through the reduce: min/max mergers accept numbers,
+      # not timestamps; converted back to a timestamp in build_event.
+      .event_ms = sec * 1000 + ms
+      if parsed.rtype == "SYSCALL" {
+        if exists(kv.exe) { .sys_exe = to_string!(kv.exe) }
+        if exists(kv.success) { .sys_success = to_string!(kv.success) }
+        if exists(kv.pid) { .sys_pid = to_int(kv.pid) ?? 0 }
+        # ENRICHED log_format adds AUID="<username>"; fall back to the uid.
+        if exists(kv.AUID) { .sys_principal = to_string!(kv.AUID) } else if exists(kv.auid) { .sys_principal = to_string!(kv.auid) }
+        if exists(kv.syscall) { .sys_syscall = to_string!(kv.syscall) }
+        if exists(kv.key) { .sys_key = to_string!(kv.key) }
+      }
+      if parsed.rtype == "EXECVE" {
+        args = []
+        argc = to_int(kv.argc) ?? 0
+        if argc > 0 && exists(kv.a0) { args = push(args, to_string!(kv.a0)) }
+        if argc > 1 && exists(kv.a1) { args = push(args, to_string!(kv.a1)) }
+        if argc > 2 && exists(kv.a2) { args = push(args, to_string!(kv.a2)) }
+        if argc > 3 && exists(kv.a3) { args = push(args, to_string!(kv.a3)) }
+        if argc > 4 && exists(kv.a4) { args = push(args, to_string!(kv.a4)) }
+        if argc > 5 && exists(kv.a5) { args = push(args, to_string!(kv.a5)) }
+        if argc > 6 && exists(kv.a6) { args = push(args, to_string!(kv.a6)) }
+        if argc > 7 && exists(kv.a7) { args = push(args, to_string!(kv.a7)) }
+        .exec_args = join(args, " ") ?? ""
+        # auditd hex-encodes argv values containing spaces/special chars —
+        # exactly where reverse-shell indicators live. Decode base16-looking
+        # values back (even length, >= 6 chars to limit false positives).
+        decoded = map_values(args) -> |v| {
+          s = to_string!(v)
+          if match(s, r'^[0-9A-F]{6,}$') && mod(length(s), 2) == 0 {
+            d, derr = decode_base16(s)
+            if derr == null { to_string(d) } else { s }
+          } else {
+            s
+          }
+        }
+        .exec_args = join(decoded, " ") ?? ""
+      }
+
+  # SYSCALL and EXECVE lines of one audit event are adjacent in audit.log;
+  # group by serial and flush quickly so host_container rows are near-realtime.
+  group_records:
+    type: reduce
+    inputs: [split_records]
+    group_by: [serial]
+    expire_after_ms: 3000
+    merge_strategies:
+      serial: retain
+      event_ms: min
+      sys_exe: flat_unique
+      sys_success: flat_unique
+      sys_pid: flat_unique
+      sys_principal: flat_unique
+      sys_syscall: flat_unique
+      sys_key: flat_unique
+      exec_args: flat_unique
+
+  build_event:
+    type: remap
+    inputs: [group_records]
+    source: |
+      exe_arr = array(.sys_exe) ?? []
+      if length(exe_arr) == 0 {
+        abort
+      }
+      args_arr = array(.exec_args) ?? []
+      pid_arr = array(.sys_pid) ?? [0]
+      syscall_arr = array(.sys_syscall) ?? [""]
+      principal_arr = array(.sys_principal) ?? [""]
+      success_arr = array(.sys_success) ?? ["unknown"]
+      key_arr = array(.sys_key) ?? [""]
+      exe = to_string(exe_arr[0]) ?? ""
+      exe_args = if length(args_arr) > 0 { to_string(args_arr[0]) ?? "" } else { "" }
+      # Service-noise drop: sshd re-exec per connection (sshd auth telemetry
+      # comes from auth_journald) and docker healthcheck curls to loopback.
+      # Shells, nc/socat and external curls stay untouched for rule 14.
+      if exe == "/usr/sbin/sshd" {
+        abort
+      }
+      if ends_with(exe, "/curl") && (contains(exe_args, "localhost") || contains(exe_args, "127.0.0.1")) {
+        abort
+      }
+      syscall = if length(syscall_arr) > 0 { to_string(syscall_arr[0]) ?? "" } else { "" }
+      key = if length(key_arr) > 0 { to_string(key_arr[0]) ?? "" } else { "" }
+      raw_success = if length(success_arr) > 0 { downcase(to_string(success_arr[0]) ?? "unknown") } else { "unknown" }
+      is_execve = includes(["59", "11", "221"], syscall)
+      principal_str = if length(principal_arr) > 0 { to_string(principal_arr[0]) ?? "" } else { "" }
+      # Ancillary audit noise (openat-denied etc.) from daemons, cron and
+      # container healthchecks has no login session (AUID unset). Execve is
+      # kept even then — reverse shells run without a login session too.
+      if !is_execve && includes(["", "unset", "4294967295"], principal_str) {
+        abort
+      }
+      .event_id = sha1("host_container|" + to_string!(.serial))
+      .event_time = from_unix_timestamp!(.event_ms, unit: "milliseconds")
+      .ingest_time = now()
+      .source = "host_container"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-host-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .request_id = ""
+      .flow_id = ""
+      .trace_id = ""
+      .src = ""
+      .src_port = 0
+      .dst = ""
+      .dst_port = 0
+      .proto = ""
+      .principal = principal_str
+      .action = if is_execve { "execve" } else if key != "" { key } else { "audit" }
+      .outcome = if includes(["yes", "success", "ok"], raw_success) {
+        "success"
+      } else if includes(["no", "fail", "failed", "error"], raw_success) {
+        "failure"
+      } else {
+        "unknown"
+      }
+      .bytes_in = 0
+      .bytes_out = 0
+      .event_type = if is_execve { "process" } else { "file" }
+      .pid = to_int(pid_arr[0]) ?? 0
+      .exe = exe
+      .exe_args = truncate(exe_args, limit: 1000)
+      .container_id = ""
+      evidence_str = join!([exe, " ", exe_args], " ")
+      .evidence = truncate(evidence_str, limit: 200)
+      .raw = to_string(.message) ?? ""
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "auditd-1"
+      del(.serial)
+      del(.event_ms)
+      del(.sys_exe)
+      del(.sys_success)
+      del(.sys_pid)
+      del(.sys_principal)
+      del(.sys_syscall)
+      del(.sys_key)
+      del(.exec_args)
+
+sinks:
+  clickhouse_host_events:
+    type: clickhouse
+    inputs: [build_event]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: host_container_events
+    skip_unknown_fields: true

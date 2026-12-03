@@ -1,0 +1,70 @@
+# Vector template: application/auth events (JSON lines) -> security_logs.app_auth_events
+#
+# Deploy on hosts running range services with authentication (pseudonym
+# range-app-01). Apps/auth daemons emit JSON lines with the fields mapped
+# below. Environment placeholders (e.g. ${CLICKHOUSE_HOST}) are substituted
+# at deploy time; see README.md. Records with bad JSON or an unparseable
+# timestamp fail the remap and are dropped with an error metric.
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
+
+sources:
+  app_auth_file:
+    type: file
+    include: ["/var/log/app/auth.json"]
+    ignore_checkpoints: false
+
+transforms:
+  parse_app_auth:
+    type: remap
+    inputs: [app_auth_file]
+    source: |
+      raw_input = to_string!(.message)
+      . = parse_json!(raw_input)
+      .event_id = if exists(.event_id) { to_string!(.event_id) } else { sha1("app_auth|" + raw_input) }
+      .event_time = parse_timestamp!(.time, "%+")
+      .ingest_time = now()
+      .source = "app_auth"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-app-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .request_id = to_string(.request_id) ?? ""
+      .flow_id = ""
+      .trace_id = to_string(.trace_id) ?? ""
+      .src = to_string(.client_addr) ?? ""
+      .src_port = to_int(.client_port) ?? 0
+      .dst = to_string(.service_addr) ?? ""
+      .dst_port = to_int(.service_port) ?? 0
+      .proto = ""
+      .principal = to_string(.account) ?? ""
+      .action = to_string(.action) ?? "login"
+      raw_outcome = downcase(to_string(.result) ?? "unknown")
+      .outcome = if includes(["success", "ok", "pass", "passed", "accept", "accepted", "allow", "allowed"], raw_outcome) {
+        "success"
+      } else if includes(["failure", "fail", "failed", "deny", "denied", "reject", "rejected", "drop", "dropped", "error"], raw_outcome) {
+        "failure"
+      } else if includes(["alert", "alerted", "blocked", "detected"], raw_outcome) {
+        "alert"
+      } else {
+        "unknown"
+      }
+      .bytes_in = 0
+      .bytes_out = 0
+      .auth_method = to_string(.auth_method) ?? ""
+      .service = to_string(.service) ?? ""
+      evidence_str = join!([.action, " ", .account, " via ", .service], " ")
+      .evidence = truncate(evidence_str, limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "app-auth-1"
+
+sinks:
+  clickhouse_app_auth:
+    type: clickhouse
+    inputs: [parse_app_auth]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: app_auth_events
+    skip_unknown_fields: true

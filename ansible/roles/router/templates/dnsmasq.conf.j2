@@ -1,0 +1,16 @@
+# Managed by Ansible (role router). DNS forwarder for the isolated range
+# segments (they have no external egress). Listens only on range interfaces
+# and forwards to the system resolver learned from base-net.
+port=53
+bind-interfaces
+{% for iface in router_range_ifaces %}
+listen-address={{ ansible_facts[iface]['ipv4']['address'] }}
+{% endfor %}
+no-dhcp-interface={{ router_range_ifaces | join(',') }}
+# Upstreams: systemd-resolved keeps the real base-net resolvers here
+# (/etc/resolv.conf is only the local stub and would loop).
+resolv-file=/run/systemd/resolve/resolv.conf
+# Range segments are IPv4-only: drop AAAA answers so clients never stall on
+# unroutable IPv6 connection attempts (happy-eyeballs-less apt is the worst
+# offender).
+filter-AAAA

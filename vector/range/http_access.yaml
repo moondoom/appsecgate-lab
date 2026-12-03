@@ -1,0 +1,67 @@
+# Vector template: HTTP/WAF access log (JSON lines) -> security_logs.http_access_events
+#
+# Deploy on the reverse-proxy host (pseudonym range-proxy-01). Environment
+# placeholders (e.g. ${CLICKHOUSE_HOST}) are substituted at deploy time; see
+# README.md.
+# Records with bad JSON or an unparseable timestamp fail the remap and are
+# dropped with an error metric — no silent fallback to now().
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset).
+
+sources:
+  http_access_file:
+    type: file
+    include: ["/var/log/nginx/access.json"]
+    ignore_checkpoints: false
+
+transforms:
+  parse_http_access:
+    type: remap
+    inputs: [http_access_file]
+    source: |
+      raw_input = to_string!(.message)
+      . = parse_json!(raw_input)
+      # request_id when present, otherwise a deterministic content hash.
+      .event_id = if exists(.request_id) { to_string!(.request_id) } else { sha1("http_access|" + raw_input) }
+      .event_time = parse_timestamp!(.time, "%+")
+      .ingest_time = now()
+      .source = "http_access"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-proxy-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .request_id = to_string(.request_id) ?? ""
+      .flow_id = ""
+      .trace_id = ""
+      .src = to_string(.remote_addr) ?? ""
+      .src_port = 0
+      .dst = to_string(.host) ?? ""
+      .dst_port = to_int(.upstream_port) ?? 0
+      .proto = "tcp"
+      .principal = to_string(.remote_user) ?? ""
+      .action = "http_request"
+      status = to_int(.status) ?? 0
+      .outcome = if status >= 200 && status < 400 { "success" } else { "failure" }
+      .bytes_in = to_int(.request_length) ?? 0
+      .bytes_out = to_int(.bytes_sent) ?? 0
+      .method = to_string(.method) ?? ""
+      .path = truncate(to_string(.uri) ?? "", limit: 500)
+      .status_code = status
+      .user_agent = truncate(to_string(.http_user_agent) ?? "", limit: 300)
+      # Operands were normalized to strings above, so plain concatenation
+      # is infallible; truncate applies to the whole evidence.
+      evidence_str = join!([.method, " ", .uri, " -> ", to_string(.status) ?? ""], " ")
+      .evidence = truncate(evidence_str, limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "http-access-1"
+
+sinks:
+  clickhouse_http_access:
+    type: clickhouse
+    inputs: [parse_http_access]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: http_access_events
+    skip_unknown_fields: true

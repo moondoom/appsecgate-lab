@@ -1,0 +1,30 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Reload nftables
+  ansible.builtin.service:
+    name: nftables
+    state: reloaded
+
+- name: Restart suricata
+  ansible.builtin.service:
+    name: suricata
+    state: restarted
+
+- name: Restart softflowd
+  ansible.builtin.service:
+    name: softflowd
+    state: restarted
+
+- name: Restart dnsmasq
+  ansible.builtin.service:
+    name: dnsmasq
+    state: restarted
+
+- name: Restart goflow2 collectors
+  ansible.builtin.service:
+    name: "goflow2-{{ item.value.zone }}"
+    state: restarted
+  loop: "{{ softflowd_collectors | dict2items }}"

@@ -110,3 +110,139 @@ Cline reads these rules automatically from `.clinerules`.
 ├── scripts/       # Shell wrappers
 └── docs/          # Documentation and decisions
 ```
+
+## Rule: model output is for judgment, not computation
+
+Any value the system can compute deterministically MUST be computed by the
+system, never requested from the model. The model's job is judgment under
+uncertainty (correlation hypotheses, proposal rationale, explanation). The
+system's job is anything with a mathematically correct answer (SQL validation,
+counting, line numbers, timestamps, IDs, hashes, path normalization,
+metric aggregation).
+
+If a field has a single correct value derivable from inputs, the model must
+not be asked to produce it.
+
+Two sub-rules:
+
+1. **Deterministic values → system computes, model never sees.** Examples:
+   `timestamp`, `id`, `sha256(...)`, counts, sums, `spend_logs` aggregates.
+   If the model outputs these, it's a spec bug — remove the field from the
+   model contract and compute it in the agent code.
+2. **Model judgment → system verifies against ground truth.** Model output
+   that is not free text (rule SQL, verdicts, confidence) is deterministically
+   verified before any write — the SQL Validator, enum checks, and
+   whitelists/blacklists are that verifier. Verification failure = downgrade
+   or reject, never silent accept.
+
+### Spec-writing checklist (before any experiment/baseline run)
+For every field in the model output contract:
+- [ ] **Deterministic** → remove from model contract; system computes.
+- [ ] **Judgment** → keep; add a deterministic verifier; define the
+      downgrade/reject action.
+- [ ] **Mixed** (e.g. "quote + hash") → split. Never bundle.
+
+Unclassifiable → mixed → split.
+
+### Smoke before baseline
+Before any multi-run experiment or baseline (`docs/agent-metrics-and-experiments.md`),
+run a small smoke and check:
+- [ ] 0% of deterministic fields are model-produced.
+- [ ] No single downgrade/reject reason dominates at ~100% — if it does,
+      either the spec asks for something the model cannot deliver, or the
+      verifier is wrong; fix before the baseline.
+- [ ] At least one full pipeline pass (observe → correlate → propose)
+      survives end-to-end.
+
+A 100% downgrade rate in smoke is a spec bug, not a model limitation.
+
+### When in doubt
+If the question is "can the model do X?" and X has a correct answer that is
+computable, the answer is "don't ask". If X requires judgment, ask, then
+verify. There is no third case.
+
+## Workflow: Plan vs Act
+- **Plan** — architecture, spec analysis, feature decomposition, complex bug
+  debugging (>2 iterations in Act). Does not edit files.
+- **Act** — implement the plan step, edits, tests, run commands.
+- If a task is "add a rule", "fix a test", "update a field" — Act, no Plan.
+- Act-model stuck for 2–3 iterations → switch to Plan.
+- Architectural deviations are recorded in `docs/decisions.md`.
+
+## What NOT to do
+- No `subprocess` with `shell=True`.
+- No logging prompts or raw secrets.
+- No direct Ollama calls — LLM only through LiteLLM at `:4000/v1`.
+- No extending `agent_reader` / `agent_writer` / `agent_promoter` rights.
+- No bypassing the SQL Validator, even "for debugging".
+- No "improving" ClickHouse schemas of source-of-truth tables — only new
+  derived views with approval (see Remote lab debugging).
+- No refactoring that wasn't requested.
+- No `try/except` around invariants "just in case".
+
+## Definition of Done
+A task is complete when:
+1. `make check` is green (ruff + mypy + pytest).
+2. MCP scan is clean: `scan_diff` before commit, `scan_project` at stage end —
+   0 findings or every finding documented/handled per the MCP rules.
+3. Changes match one plan stage (A–I); deviations recorded in
+   `docs/decisions.md`.
+4. No invariant violated (`spend_logs` SELECT-only, Validator unbypassed,
+   Presidio before `alert_incidents.context`, no local infra).
+5. No new production dependencies without `make lock` and justification.
+
+Any item missing — task NOT complete.
+
+## When to stop and ask
+- The task requires violating an invariant (e.g. writing to
+  `litellm.spend_logs`, bypassing the Validator).
+- A test fails and it's unclear whether code or test is right. Never "update
+  the test to match the code" without understanding WHY it failed.
+- The task requires a new production dependency.
+- The task requires a remote mutation not covered by the allowed local-agent
+  writes (approval needed immediately before execution).
+- The task goes beyond one plan stage.
+
+## Context & Cache Economy Protocol (Kimi Code)
+
+Goal: strict subscription-quota economy and fast responses.
+
+### Cache economics
+- Cost model: KV-cache read = 0.1x, cold cache write (prefill) = 1.0x,
+  generation + thinking = 5.0x.
+- Sliding 5-minute TTL: every API call resets the timer. A pause over 5
+  minutes means the next step pays full 1.0x prefill.
+- Hard limit: never let the context window exceed 256K tokens.
+
+### Orchestrator + subagents
+- The main context is the orchestrator: planning, architecture synthesis,
+  decisions. NEVER read raw logs, long sources, or doc dumps into the main
+  context.
+- Delegate dirty work (grep/find, raw doc reading, fact collection) to
+  subagents that return a compressed structured digest (key signatures,
+  contracts, constraints, file paths) of 300–500 words max, in English.
+- Batch related doc/code reading into one one-shot subagent pass instead of
+  many small agents.
+- No subagents for local coding in 1–3 files of one module: one agent in a
+  continuous hot-cache stream. Subagents are only for parallel work across
+  different modules.
+- Ignore build outputs, dependencies, logs, and caches; keep `.kimiignore`
+  (or equivalent ignore file) up to date.
+
+### Coding-phase economy (output tokens dominate)
+- Batch edits: implement the whole logically-complete block in one pass,
+  then run checks once.
+- Targeted diffs only: never rewrite a whole file to fix one function.
+- After the spec is written and approved, switch to lower effort for
+  implementation: code-by-spec at nearly the same quality with fewer
+  thinking tokens.
+- Keep test failures and stack traces out of the context: redirect output to
+  a log file, read only the tail on demand.
+- Long background tasks: redirect output to a log and poll strictly before
+  the 5-minute TTL, or end the turn and check the log in a fresh session.
+
+### Disk over long history (map-reduce)
+- Map: read doc/log sections in chunks and immediately write structured
+  digests to disk.
+- Reduce: read only the finished digests. This guarantees instant warm-up
+  after any pause and protects progress across `/compact` or `/clear`.

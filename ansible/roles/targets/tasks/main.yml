@@ -1,0 +1,89 @@
+---
+- name: Install auditd
+  ansible.builtin.apt:
+    name:
+      - auditd
+      - audispd-plugins
+    state: present
+    # Isolated segments lose apt egress after bootstrap; refresh the cache
+    # only while the bootstrap window is open (router_bootstrap_egress).
+    update_cache: "{{ router_bootstrap_egress | default(false) }}"
+
+- name: Deploy the range auditd rules
+  ansible.builtin.template:
+    src: range.rules.j2
+    dest: /etc/audit/rules.d/range.rules
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Reload auditd rules
+
+- name: Ensure auditd is enabled and running
+  ansible.builtin.service:
+    name: auditd
+    state: started
+    enabled: true
+
+- name: Refuse to deploy unpinned fixture images
+  ansible.builtin.assert:
+    that:
+      - item.value.digest | length > 0
+    fail_msg: >-
+      target_fixture_images.{{ item.key }}.digest is empty. Pin every
+      fixture image version+digest in inventory/group_vars/targets.yml;
+      `latest` is forbidden by the test plan (H0).
+  loop: "{{ target_fixture_images | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Fixture stack directory
+  ansible.builtin.file:
+    path: "{{ target_fixture_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Host log directory for the fixture nginx JSON access log
+  # The modsecurity-crs container runs as uid/gid 101 (USER nginx) and must
+  # own the log files; the vector shipper reads them world-readable (it is
+  # in adm, but 0755+0644 keeps this independent of group memberships).
+  ansible.builtin.file:
+    path: /var/log/nginx
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Pre-create the fixture log files writable by the nginx containers
+  ansible.builtin.file:
+    path: "/var/log/nginx/{{ item }}"
+    state: touch
+    owner: "101"
+    group: "101"
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve
+  loop:
+    - access.json
+    - access.log
+    - error.log
+
+- name: Render the shared nginx JSON logging snippet
+  ansible.builtin.template:
+    src: nginx-json-logging.conf.j2
+    dest: "{{ target_fixture_dir }}/nginx-json-logging.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recreate target fixtures
+
+- name: Render the fixture compose stack
+  ansible.builtin.template:
+    src: docker-compose.fixtures.yml.j2
+    dest: "{{ target_fixture_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0640"
+    validate: "docker compose -f %s config -q"
+  notify: Recreate target fixtures

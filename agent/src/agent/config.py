@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     litellm_base_url: str = "http://localhost:4000"
     litellm_api_key: str = ""
 
-    agent_model: str = "gemma4:26b"
+    agent_model: str = "ollama/gemma4:q3-26b"
 
     # Web UI: independent session secret (never derived from the master key),
     # host/port for the local dev server (loopback only).

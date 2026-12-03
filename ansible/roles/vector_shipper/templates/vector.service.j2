@@ -1,0 +1,18 @@
+# Managed by Ansible (role vector_shipper).
+[Unit]
+Description=Vector range shipper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ vector_user }}
+Group={{ vector_user }}
+EnvironmentFile=/etc/default/vector
+ExecStartPre={{ vector_install_dir }}/bin/vector validate --skip-healthchecks --config-dir {{ vector_config_dir }}
+ExecStart={{ vector_install_dir }}/bin/vector --config-dir {{ vector_config_dir }}
+ExecReload={{ vector_install_dir }}/bin/vector validate --skip-healthchecks --config-dir {{ vector_config_dir }}
+Restart=on-failure
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

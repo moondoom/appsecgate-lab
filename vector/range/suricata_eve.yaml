@@ -1,0 +1,66 @@
+# Vector template: Suricata EVE JSON -> security_logs.suricata_eve_events
+#
+# Deploy on the sensor host (pseudonym range-sensor-01). Environment
+# placeholders (e.g. ${CLICKHOUSE_HOST}) are substituted at deploy time; see
+# README.md.
+# Events whose remap fails (bad JSON, missing/invalid timestamp) are dropped
+# and counted by Vector's internal component errors metrics — never silently
+# re-timestamped.
+# VECTOR_SOURCE_ZONE is required (fail-fast if unset); VECTOR_SOURCE_HOST and
+# VECTOR_PARSER_VERSION have pseudonym fallbacks.
+
+sources:
+  suricata_eve_file:
+    type: file
+    include: ["/var/log/suricata/eve.json"]
+    ignore_checkpoints: false
+
+transforms:
+  parse_eve:
+    type: remap
+    inputs: [suricata_eve_file]
+    source: |
+      raw_input = to_string!(.message)
+      . = parse_json!(raw_input)
+      # Deterministic ID: same record re-ingested yields the same ID.
+      .event_id = sha1("suricata_eve|" + (to_string(.flow_id) ?? "") + "|" + to_string!(.timestamp))
+      .event_time = parse_timestamp!(.timestamp, "%+")
+      .ingest_time = now()
+      .source = "suricata_eve"
+      .source_host = get_env_var("VECTOR_SOURCE_HOST") ?? "range-sensor-01"
+      .zone = get_env_var!("VECTOR_SOURCE_ZONE")
+      .request_id = ""
+      .flow_id = to_string(.flow_id) ?? ""
+      .trace_id = ""
+      .src = to_string(.src_ip) ?? ""
+      .src_port = to_int(.src_port) ?? 0
+      .dst = to_string(.dest_ip) ?? ""
+      .dst_port = to_int(.dest_port) ?? 0
+      .proto = to_string(.proto) ?? ""
+      .principal = ""
+      .action = to_string(.event_type) ?? "alert"
+      .outcome = if .event_type == "alert" { "alert" } else { "unknown" }
+      .bytes_in = 0
+      .bytes_out = 0
+      .event_subtype = to_string(.event_type) ?? ""
+      .alert_signature = to_string(.alert.signature) ?? ""
+      .alert_category = to_string(.alert.category) ?? ""
+      .alert_severity = to_int(.alert.severity) ?? 0
+      .app_proto = to_string(.app_proto) ?? ""
+      .evidence = truncate(to_string(.alert.signature) ?? "", limit: 200)
+      .raw = raw_input
+      .schema_version = "1"
+      .parser_version = get_env_var("VECTOR_PARSER_VERSION") ?? "suricata-eve-1"
+
+sinks:
+  clickhouse_suricata_eve:
+    type: clickhouse
+    inputs: [parse_eve]
+    endpoint: http://${CLICKHOUSE_HOST}:8123/
+    auth:
+      strategy: basic
+      user: ${VECTOR_CH_USER}
+      password: ${VECTOR_CH_PASSWORD}
+    database: security_logs
+    table: suricata_eve_events
+    skip_unknown_fields: true

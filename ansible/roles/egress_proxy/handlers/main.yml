@@ -1,0 +1,14 @@
+---
+- name: Recreate bifrost
+  # The container reads the env file and config only at creation, so
+  # `docker restart` silently keeps stale credentials. Recreate instead.
+  community.docker.docker_container:
+    name: bifrost
+    image: "{{ bifrost_image }}:{{ bifrost_image_tag }}@{{ bifrost_image_digest }}"
+    restart_policy: unless-stopped
+    published_ports:
+      - "{{ bifrost_listen_port }}:8080"
+    volumes:
+      - "{{ bifrost_config_dir }}:/app/data"
+    env_file: "{{ bifrost_config_dir }}/bifrost.env"
+    recreate: true

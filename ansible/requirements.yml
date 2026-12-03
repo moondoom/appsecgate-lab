@@ -1,0 +1,11 @@
+---
+# Ansible collections required by the range playbooks.
+# Install once on the operator host:
+#   ansible-galaxy collection install -r ansible/requirements.yml
+collections:
+  - name: ansible.posix
+    version: "2.2.2"
+  - name: community.docker
+    version: "5.4.1"
+  - name: community.general
+    version: "11.4.0"

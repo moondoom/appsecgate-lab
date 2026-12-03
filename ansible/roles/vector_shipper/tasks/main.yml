@@ -1,0 +1,115 @@
+---
+- name: Refuse to install an unverified Vector tarball
+  ansible.builtin.assert:
+    that:
+      - vector_sha256 | length > 0
+    fail_msg: >-
+      vector_sha256 is empty. Pin the sha256 of the Vector
+      {{ vector_version }} tarball in inventory/group_vars/all.yml.
+
+- name: Create the vector user
+  ansible.builtin.user:
+    name: "{{ vector_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    groups: "{{ vector_extra_groups }}"
+    append: true
+
+- name: Create Vector directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ vector_user }}"
+    mode: "0750"
+  loop:
+    - { path: "{{ vector_install_dir }}", owner: root }
+    - { path: "{{ vector_config_dir }}", owner: root }
+    # Data dir is written by the service user (buffers, validate_tmp).
+    - { path: /var/lib/vector, owner: "{{ vector_user }}" }
+
+- name: Download the pinned Vector tarball (checksum-verified)
+  ansible.builtin.get_url:
+    url: "{{ vector_download_url }}"
+    dest: "/tmp/vector-{{ vector_version }}.tar.gz"
+    checksum: "sha256:{{ vector_sha256 }}"
+    mode: "0644"
+
+- name: Unpack the pinned Vector tarball
+  ansible.builtin.unarchive:
+    src: "/tmp/vector-{{ vector_version }}.tar.gz"
+    dest: "{{ vector_install_dir }}"
+    remote_src: true
+    extra_opts:
+      # Tarball entries carry a leading "./" component ("./vector-*/bin/..."),
+      # so flattening to bin/, etc/ requires stripping two levels.
+      - --strip-components=2
+  notify: Restart vector
+
+- name: Deploy the range shipper configs unchanged
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../vector/range/{{ item }}"
+    dest: "{{ vector_config_dir }}/{{ item }}"
+    owner: root
+    group: "{{ vector_user }}"
+    mode: "0640"
+  loop: "{{ vector_configs }}"
+  notify: Restart vector
+
+- name: Remove shipper configs no longer deployed on this host
+  ansible.builtin.file:
+    path: "{{ vector_config_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ vector_templates_all | difference(vector_configs) }}"
+  notify: Restart vector
+
+- name: Grant the shipper read access to the flow spool (router only)
+  # /var/log/flow is created by the router role root-owned; the export cron
+  # owns flows.json and chgrps it, but the directory itself must let the
+  # shipper traverse (setgid keeps new files in the vector group).
+  ansible.builtin.file:
+    path: /var/log/flow
+    state: directory
+    owner: root
+    group: "{{ vector_user }}"
+    mode: "2750"
+  when: "'router' in group_names"
+  notify: Restart vector
+
+- name: Deploy the shipper environment file
+  ansible.builtin.template:
+    src: vector.env.j2
+    dest: /etc/default/vector
+    owner: root
+    group: "{{ vector_user }}"
+    mode: "0640"
+  no_log: true
+  notify: Restart vector
+
+- name: Deploy the Vector systemd unit
+  ansible.builtin.template:
+    src: vector.service.j2
+    dest: /etc/systemd/system/vector.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart vector
+
+- name: Validate the deployed Vector configs before (re)start
+  ansible.builtin.command:
+    argv:
+      - "{{ vector_install_dir }}/bin/vector"
+      - validate
+      - --skip-healthchecks
+      - --config-dir
+      - "{{ vector_config_dir }}"
+  environment: "{{ vector_env_combined }}"
+  changed_when: false
+
+- name: Ensure Vector is enabled and running
+  ansible.builtin.service:
+    name: vector
+    state: started
+    enabled: true

@@ -1,0 +1,48 @@
+---
+# Target hosts (target-a, target-b): vector pin/dirs live in
+# group_vars/all.yml; this file keeps the target-specific shipper env,
+# fixtures and auditd rules.
+
+# Shipper environment (env file deployed next to the config). The password
+# comes from gitignored ansible/secrets.yml.
+vector_env:
+  CLICKHOUSE_HOST: "{{ lab_detector_address }}"
+  VECTOR_CH_USER: vector
+  VECTOR_HEARTBEAT_SOURCE: "{{ range_role }}"
+  VECTOR_SOURCE_HOST: "{{ inventory_hostname }}"
+  VECTOR_SOURCE_ZONE: "{{ range_network }}"
+  VECTOR_PARSER_VERSION: "1"
+  FIREWALL_SYSLOG_PORT: "5514"
+
+# Shipper configs deployed to targets: fixture HTTP access logs, auditd
+# execve/file events, sshd auth from the journal, and the heartbeat. The
+# role removes any other templates left from earlier deploys.
+vector_configs:
+  - http_access.yaml
+  - auditd_execve.yaml
+  - auth_journald.yaml
+  - heartbeats.yaml
+
+# audit.log is root:adm (auditd log_group) and the journal is
+# systemd-journal — the shipper user needs both groups to read them.
+vector_extra_groups:
+  - adm
+  - systemd-journal
+
+# Target fixtures: docker compose stack per docs/pentest-range-test-plan.md
+# §2.2. Every image is pinned version+digest; empty digest = fail fast,
+# `latest` is forbidden in any manifest.
+target_fixture_dir: /opt/target-fixtures
+target_fixture_images:
+  waf: { image: "owasp/modsecurity-crs", tag: "nginx", digest: "sha256:f48431235be64282e6120e1f0270e0d9233153b7354463ded5ba86b4dd6c3021" }
+  balancer: { image: "nginx", tag: "1.27-alpine", digest: "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10" }
+  juice_shop: { image: "bkimminich/juice-shop", tag: "v17.1.1", digest: "sha256:9e437b456e444ff001d1663e4f6f05c796fe02f1058dd2651d6791a15b43dfeb" }
+  postgres: { image: "postgres", tag: "16-alpine", digest: "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d" }
+
+# auditd rule set deployed to /etc/audit/rules.d/range.rules.
+auditd_rules:
+  - "-a always,exit -F arch=b64 -S execve -k range_execve"
+  - "-a always,exit -F arch=b32 -S execve -k range_execve"
+  - "-w /etc/passwd -p wa -k range_identity"
+  - "-w /etc/shadow -p wa -k range_identity"
+  - "-a always,exit -F arch=b64 -S openat -F success=0 -k range_access_denied"

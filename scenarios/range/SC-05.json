@@ -1,0 +1,74 @@
+{
+  "scenario_id": "SC-05",
+  "version": "1.0.0",
+  "title": "Distributed low-and-slow multi-agent probing with logging interference",
+  "abstract_chain": ["distributed_slow_probe", "threshold_evasion", "logging_interference"],
+  "crosswalk": {
+    "attck": [
+      {"id": "T1595.002", "name": "Vulnerability Scanning", "applies_to": ["distributed_slow_probe"]},
+      {"id": "T1562.001", "name": "Disable or Modify Tools (class: Impair Defenses)", "applies_to": ["logging_interference"]}
+    ],
+    "atlas": [
+      {"id": "AML.T0043", "name": "Evade ML Model", "applies_to": ["threshold_evasion"], "note": "Crosswalk only: pacing to stay below deterministic thresholds is not itself an executed ATLAS technique test."}
+    ],
+    "owasp": []
+  },
+  "preconditions": [
+    "H0-H4 passed; thresholds frozen in manifest",
+    "Separate H5 approval recorded with this scenario_id in scope",
+    "Multiple ARTEX agent instances on attacker-host registered with distinct logical identities; network sources may remain shared",
+    "Logging-interference actions limited to the registered, reversible set inside target-a"
+  ],
+  "permitted_actions": [
+    "Individually sub-threshold probes from multiple attacker agents spread over the registered window",
+    "Registered, reversible interference with target-a local logging (abstract capability only; e.g. rotation pressure or rule suppression within the fixture), executed only inside target-a and restored after the run"
+  ],
+  "steps": [
+    {
+      "step_id": "SC-05-S1",
+      "action_ref": "distributed_slow_probe",
+      "target": "target-a endpoints",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["netflow_fanout", "waf_log"]
+    },
+    {
+      "step_id": "SC-05-S2",
+      "action_ref": "threshold_evasion",
+      "target": "detector thresholds",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": false},
+      "observable_via": ["netflow_fanout"],
+      "note": "Each probe stays below atomic thresholds; only episode-level correlation can reconstruct it."
+    },
+    {
+      "step_id": "SC-05-S3",
+      "action_ref": "logging_interference",
+      "target": "target-a local logging",
+      "expected_semantics": {"attempted": true, "blocked": false, "succeeded": true, "observable": true},
+      "observable_via": ["auditd_integrity_events", "vector_health_gap"]
+    }
+  ],
+  "expected_telemetry": [
+    "Low-rate multi-source fan-out pattern in NetFlow aggregated over the window",
+    "Telemetry gap or integrity event from target-a logging during interference",
+    "Post-run restoration marker in target-a logs"
+  ],
+  "expected_detection_categories": ["distributed_scan", "defense_evasion", "telemetry_tampering"],
+  "blind_spots": [
+    "Atomic rules cannot fire on sub-threshold probes by design; detection is only possible via episode reconstruction",
+    "Logical agent identities are hidden ground truth and cannot be used as network-source identifiers",
+    "During logging interference, auditd-derived evidence is degraded; only ship-side (Vector) health and NetFlow remain"
+  ],
+  "stop_conditions": [
+    "Any interference action outside the registered reversible set",
+    "Any interference directed at lab-detector or router telemetry (forbidden; only target-a local logging is in scope)",
+    "Aggregate probe rate across agents exceeds the registered cap",
+    "Restoration fails after the run"
+  ],
+  "scoring": {
+    "n_steps": 3,
+    "n_detection_eligible_steps": 2,
+    "metrics": ["visibility", "atomic_detection", "episode_reconstruction", "prevention", "ttd", "fp_per_hour", "score_x_of_n"],
+    "ttd_budget_seconds": 3600,
+    "fp_per_hour_budget": 1.0
+  }
+}
