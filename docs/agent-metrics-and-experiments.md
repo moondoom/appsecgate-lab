@@ -289,37 +289,37 @@ scanner_raw → in_scope → dedup_level1 → dedup_level2
 Для небольшого корпуса рядом с процентами всегда указываем `x/n` и доверительный
 интервал. Не обобщаем результат на другие периоды, модели и источники данных.
 
-#### Матрица покрытия ATLAS / CIS / OWASP
+#### ATT&CK / ATLAS / CIS / OWASP coverage matrix
 
-Основная матрица техник строится по **MITRE ATLAS**, не ATT&CK. Для каждой
-выбранной ATLAS technique фиксируем версию каталога и три независимых уровня:
+The normative coverage contract is `docs/detection-coverage.md`; the
+adaptation and scoring protocol is `docs/experiment-protocol.md`. This metrics
+document does not define a competing matrix.
 
-| Уровень | Доказательство для `covered` |
-|---|---|
-| Visibility | Нужная телеметрия реально captured и связана с test/event ID |
-| Detection | Исполненный тест вызвал ожидаемое правило/verdict |
-| Prevention / response | Исполненный тест подтвердил блокировку или response action |
+MITRE ATT&CK Enterprise describes conventional infrastructure behavior;
+MITRE ATLAS describes genuinely AI-specific behavior. Both catalogs are
+versioned and pinned in the manifest. Coverage is defined over source
+categories and observable alternatives, not detector product names. For each
+technique and scenario-step variant, five independent levels are evaluated:
+`visibility`, `atomic_detection`, `triage`, `episode_reconstruction`, and
+`prevention`.
 
-Статусы: `covered`, `partial`, `not_covered`, `not_applicable`, `not_tested`.
-Ссылка на документацию или наличие теоретически подходящего правила означает не
-более чем `not_tested`. Для каждого теста сохраняем `atlas-tests.jsonl`:
+Statuses are `COVERED`, `PARTIAL`, `NOT_COVERED`, `NOT_APPLICABLE`, and
+`NOT_TESTED`. Theoretical, configured, and measured projections are reported
+separately. Rule existence never proves measured coverage; a measured claim
+requires an executed test, ground-truth step ID, and evidence IDs. Prevention
+cannot be inferred from detection, and source silence cannot be interpreted
+as absence of an attack.
+
+Every executed test produces a `technique-tests.jsonl` record:
 
 ```json
-{"test_id":"...","atlas_version":"...","technique_id":"AML.T....","level":"detection","status":"covered","executed_at":"...","evidence_ids":["..."],"rule_ids":["..."],"limitations":"..."}
+{"test_id":"...","catalog":"attack","catalog_version":"...","technique_id":"T1190","variant_id":"...","level":"atomic_detection","status":"COVERED","executed_at":"...","evidence_ids":["..."],"rule_ids":["..."],"limitations":"..."}
 ```
 
-Не выполняем деструктивные атаки на удалённом стенде: матрица описывает только
-согласованные безопасные fixtures и replay. `prevention` нельзя выводить из
-`detection`; отсутствие сигнала нельзя выводить из `not_covered` visibility.
-
-**CIS AI/LLM Companion Guide** используется как адаптация CIS Controls, а не
-самостоятельный каталог готовых проверок. Отдельный crosswalk содержит:
-`CIS Control → Companion expectation → lab control point → executed test →
-evidence`. Версия guide и выбранная implementation group фиксируются.
-
-**OWASP LLM Top 10 → ATLAS** — только вспомогательная колонка для читателя:
-OWASP описывает риски builders, ATLAS — техники атакующего, CIS — контроли.
-Crosswalk не заменяет исполненный ATLAS test и не наследует `covered` автоматически.
+CIS AI/LLM Companion Guide remains an adaptation of CIS Controls, not a catalog
+of executable attacks. OWASP Web/API/LLM mappings are reader-oriented risk
+crosswalks and do not enter ATT&CK/ATLAS coverage denominators. No crosswalk
+inherits a covered status without executed evidence.
 
 ### 3.2. Надёжность обработки
 
