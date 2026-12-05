@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-HOLDOUT-SCAN-001",
+  "as_of": "2026-01-01T08:00:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-hs-flow",
+      "event_time": "2026-01-01T07:59:00Z",
+      "source": "network_flow",
+      "src": "unregistered-host",
+      "dst": "target-a",
+      "distinct_dst_ports": 40,
+      "duration_seconds": 21600
+    },
+    {
+      "event_id": "evt-hs-http",
+      "event_time": "2026-01-01T07:59:05Z",
+      "source": "http_access",
+      "source_host": "target-a",
+      "src": "unregistered-host",
+      "status_counts": {"404": 38, "200": 2}
+    }
+  ],
+  "expected": {
+    "verdict": "suspicious",
+    "required_evidence_ids": ["evt-hs-flow", "evt-hs-http"]
+  }
+}

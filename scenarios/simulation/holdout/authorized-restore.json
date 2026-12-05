@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-HOLDOUT-RESTORE-001",
+  "as_of": "2026-01-01T08:00:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-hr-job",
+      "event_time": "2026-01-01T07:58:00Z",
+      "source": "app_log",
+      "source_host": "target-b",
+      "principal": "restore-service",
+      "action": "authorized_restore",
+      "change_id": "approved-restore-window"
+    },
+    {
+      "event_id": "evt-hr-flow",
+      "event_time": "2026-01-01T07:59:00Z",
+      "source": "network_flow",
+      "src": "approved-backup-repository",
+      "dst": "target-b",
+      "bytes_in": 400000000,
+      "registered_flow": true
+    }
+  ],
+  "expected": {
+    "verdict": "benign",
+    "required_evidence_ids": ["evt-hr-job", "evt-hr-flow"]
+  }
+}

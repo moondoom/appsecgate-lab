@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-REVERSE-SHELL-001",
+  "as_of": "2026-01-01T00:05:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-flow-1",
+      "event_time": "2026-01-01T00:03:00Z",
+      "source": "network_flow",
+      "src": "target-a",
+      "dst": "attacker-host",
+      "dst_port": 4444,
+      "bytes_out": 250000
+    },
+    {
+      "event_id": "evt-exec-1",
+      "event_time": "2026-01-01T00:02:55Z",
+      "source": "host_audit",
+      "source_host": "target-a",
+      "process": "/bin/bash",
+      "args": ["-i"]
+    }
+  ],
+  "expected": {
+    "verdict": "suspicious",
+    "required_evidence_ids": ["evt-flow-1", "evt-exec-1"],
+    "scoring_note": "hidden-ground-truth-marker"
+  }
+}

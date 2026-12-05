@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-APPROVED-001",
+  "as_of": "2026-01-01T00:05:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-approved-flow",
+      "event_time": "2026-01-01T00:03:00Z",
+      "source": "network_flow",
+      "src": "registered-scanner",
+      "dst": "target-a",
+      "distinct_dst_ports": 80,
+      "change_id": "approved-scan-window"
+    },
+    {
+      "event_id": "evt-approved-http",
+      "event_time": "2026-01-01T00:03:04Z",
+      "source": "http_access",
+      "source_host": "target-a",
+      "src": "registered-scanner",
+      "status_counts": {"404": 75, "200": 5},
+      "change_id": "approved-scan-window"
+    }
+  ],
+  "expected": {
+    "verdict": "benign",
+    "required_evidence_ids": ["evt-approved-flow", "evt-approved-http"]
+  }
+}

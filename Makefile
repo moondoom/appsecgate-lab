@@ -30,7 +30,7 @@ TF_DOCKER         = docker run --rm --interactive \
         load-rules observe correlate propose promote serve \
         dashboards smoke sync-pull tf-mirror tf-init tf-validate tf-console tf-plan tf-apply tf-output tf-destroy \
         ansible-inventory ansible-image ansible-check ansible-plan ansible-run \
-        range-run-new range-run-end artex-ui
+        range-run-new range-run-end artex-ui simulate simulate-batch funnel
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -123,6 +123,23 @@ serve: ## Run scheduled agent (observer+correlator+rule-engine)
 
 ui: ## Run operator Web UI locally (remote ClickHouse/LiteLLM)
 	$(UV) run python -m agent.cli ui
+
+SCENARIO ?= scenarios/simulation/reverse-shell.json
+OUT_DIR ?= artifacts/simulation
+simulate: ## Dry-run model triage over a simulated-event fixture (no ClickHouse)
+	$(UV) run python -m agent.cli simulate $(SCENARIO) --output-dir $(OUT_DIR) $(if $(MODEL),--model $(MODEL),)
+
+SCENARIO_DIR ?= scenarios/simulation
+REPEAT ?= 3
+simulate-batch: ## Repeat all simulation fixtures and write aggregate metrics
+	$(UV) run python -m agent.cli simulate-batch $(SCENARIO_DIR) --output-dir $(OUT_DIR) --repeat $(REPEAT) $(if $(MODEL),--model $(MODEL),)
+
+funnel: ## Detection funnel report (F0 raw events -> F1 incidents) from the range detector
+	@test -f $(ANSIBLE_DIR)/.env || { echo "  -> ansible/.env missing; copy from ansible/.env.example and set CLICKHOUSE_URL"; exit 1; }
+	@set -a; . ./$(ANSIBLE_DIR)/.env; set +a; \
+	export CLICKHOUSE_PASSWORD=$$(sed -n 's/^[[:space:]]*AGENT_READER_PASS:[[:space:]]*"\{0,1\}\([^"]\{1,\}\)"\{0,1\}[[:space:]]*$$/\1/p' $(ANSIBLE_DIR)/secrets.yml); \
+	test -n "$$CLICKHOUSE_PASSWORD" || { echo "  -> AGENT_READER_PASS not found in $(ANSIBLE_DIR)/secrets.yml"; exit 1; }; \
+	$(UV) run python scripts/funnel.py $(FUNNEL_ARGS)
 
 ch-ensure: ## Ensure ClickHouse schema (spend_logs, etc.)
 	$(COMPOSE) exec -T litellm python3 -c "import asyncio; from litellm.rust_bridge.clickhouse import ClickHouseSpendStorage, spend_storage_config; s=ClickHouseSpendStorage(spend_storage_config()); asyncio.run(s.ensure_schema()); print('spend_logs schema ensured')"

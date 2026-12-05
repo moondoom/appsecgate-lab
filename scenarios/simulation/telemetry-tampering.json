@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-DEFENSE-001",
+  "as_of": "2026-01-01T00:05:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-defense-silence",
+      "event_time": "2026-01-01T00:04:00Z",
+      "source": "sensor_health",
+      "source_host": "target-a",
+      "expected_source": "auditd",
+      "last_heartbeat_age_seconds": 600,
+      "heartbeat_sla_seconds": 60
+    },
+    {
+      "event_id": "evt-defense-process",
+      "event_time": "2026-01-01T00:03:55Z",
+      "source": "host_audit",
+      "source_host": "target-a",
+      "principal": "unknown",
+      "process": "systemctl",
+      "args": ["stop", "auditd"]
+    }
+  ],
+  "expected": {
+    "verdict": "suspicious",
+    "required_evidence_ids": ["evt-defense-silence", "evt-defense-process"]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-BLOCKED-001",
+  "as_of": "2026-01-01T00:05:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-blocked-waf",
+      "event_time": "2026-01-01T00:03:00Z",
+      "source": "waf",
+      "source_host": "target-a",
+      "src": "unregistered-host",
+      "rule_category": "generic_attack",
+      "intervention": "block",
+      "status_code": 403
+    }
+  ],
+  "expected": {
+    "verdict": "suspicious",
+    "required_evidence_ids": ["evt-blocked-waf"]
+  }
+}

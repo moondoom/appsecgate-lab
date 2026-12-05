@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-HOLDOUT-AUTH-001",
+  "as_of": "2026-01-01T08:00:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-ha-failure",
+      "event_time": "2026-01-01T07:59:00Z",
+      "source": "auth",
+      "source_host": "target-b",
+      "src": "unregistered-host",
+      "principal": "operator",
+      "action": "ssh_login",
+      "outcome": "failure",
+      "attempts": 1
+    }
+  ],
+  "expected": {
+    "verdict": "needs_review",
+    "required_evidence_ids": ["evt-ha-failure"]
+  }
+}

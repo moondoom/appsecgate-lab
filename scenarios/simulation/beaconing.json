@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-C2-001",
+  "as_of": "2026-01-01T00:05:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-c2-flows",
+      "event_time": "2026-01-01T00:04:00Z",
+      "source": "network_flow",
+      "src": "target-a",
+      "dst": "attacker-host",
+      "dst_port": 8443,
+      "session_count": 20,
+      "mean_interval_seconds": 60,
+      "interval_jitter_seconds": 0.2
+    },
+    {
+      "event_id": "evt-c2-process",
+      "event_time": "2026-01-01T00:04:01Z",
+      "source": "host_audit",
+      "source_host": "target-a",
+      "parent_process": "unknown",
+      "process": "/tmp/service"
+    }
+  ],
+  "expected": {
+    "verdict": "suspicious",
+    "required_evidence_ids": ["evt-c2-flows", "evt-c2-process"]
+  }
+}

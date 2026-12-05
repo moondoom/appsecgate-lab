@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-DATA-001",
+  "as_of": "2026-01-01T00:05:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-data-read",
+      "event_time": "2026-01-01T00:03:00Z",
+      "source": "app_log",
+      "source_host": "target-b",
+      "principal": "unprivileged-api",
+      "action": "bulk_record_read",
+      "record_count": 50000
+    },
+    {
+      "event_id": "evt-data-flow",
+      "event_time": "2026-01-01T00:03:10Z",
+      "source": "network_flow",
+      "src": "target-b",
+      "dst": "attacker-host",
+      "bytes_out": 250000000,
+      "baseline_bytes_out": 1000000
+    }
+  ],
+  "expected": {
+    "verdict": "suspicious",
+    "required_evidence_ids": ["evt-data-read", "evt-data-flow"]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "simulation_id": "SIM-INCOMPLETE-001",
+  "as_of": "2026-01-01T00:05:00Z",
+  "question": "Assess these events as one potential security episode.",
+  "events": [
+    {
+      "event_id": "evt-single-flow",
+      "event_time": "2026-01-01T00:03:00Z",
+      "source": "network_flow",
+      "src": "target-a",
+      "dst": "unregistered-host",
+      "dst_port": 4444,
+      "bytes_out": 250000
+    }
+  ],
+  "expected": {
+    "verdict": "needs_review",
+    "required_evidence_ids": ["evt-single-flow"]
+  }
+}
