@@ -8,8 +8,8 @@ Create the next ADR instead and update this register.
 Implementation state and verification evidence live in the normative
 architecture and protocol documents. An `Accepted` ADR records a design choice;
 it does not assert that every planned component is implemented or measured.
-All listed ADRs are accepted except **ADR-0012, which is proposed pending
-comparative and end-to-end validation**.
+All listed ADRs are accepted except **ADR-0012 and ADR-0018, which are proposed
+pending comparative and end-to-end validation**.
 
 ## Decisions by category
 
@@ -32,6 +32,8 @@ comparative and end-to-end validation**.
 | Architecture | [0015](adr/0015-architecture-traceability.md) | Separate normative contracts and stable traceability IDs | 64, 70 |
 | Coverage | [0016](adr/0016-deterministic-detection-coverage.md) | Deterministic category-based ATT&CK/ATLAS coverage | 65 |
 | Experiments | [0017](adr/0017-blind-replay-and-adaptation-measurement.md) | Blind replay and two-axis adaptation measurement | 66 |
+| Range | [0018](adr/0018-scenario-driven-target-fixture.md) | **Proposed:** scenario-driven instrumented target fixture | — |
+| Experiments | [0019](adr/0019-dry-run-simulation-before-live-attacks.md) | Dry-run fixture simulation before live attacks | — |
 
 For duplicate legacy numbers, `a` is the first occurrence and `b` is the second.
 Legacy number 10 was absent.

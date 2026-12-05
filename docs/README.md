@@ -48,6 +48,8 @@ intentional architectural change as a new or superseding ADR.
 - [LiteLLM spend logs](spend-logs.md) — source schema, derived views, retention,
   and data-sensitivity notes.
 - [MCP scanning](mcp-scan-skill.md) — security scanning workflow.
+- [Dry-run defender simulation](simulation.md) — fixture contract, local-model
+  findings, journals, and replay boundaries.
 - [Ansible guide](../ansible/README.md) — reproducible bootstrap, targeted
   deployment, and deployment lessons.
 - [Terraform guide](../terraform/README.md) — provider-specific compute and

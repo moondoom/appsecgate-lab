@@ -16,6 +16,8 @@ make test           # pytest; make test-validator — Validator tests
 make up / down      # docker compose of the stand
 make smoke          # end-to-end stand check
 make ui             # operator Web UI (NiceGUI) locally against the remote lab
+make simulate       # dry-run model triage over simulated events, no ClickHouse
+make simulate-batch # repeated fixture matrix with aggregate model-quality metrics
 ```
 
 ## Remote lab debugging

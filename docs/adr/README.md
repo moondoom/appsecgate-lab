@@ -79,3 +79,5 @@ Links to requirements, implementation, and verification.
 | [0015](0015-architecture-traceability.md) | Separate architecture contracts with stable traceability IDs |
 | [0016](0016-deterministic-detection-coverage.md) | Category-based ATT&CK/ATLAS coverage with measured evidence |
 | [0017](0017-blind-replay-and-adaptation-measurement.md) | Blind replay and two-axis adaptation measurement |
+| [0018](0018-scenario-driven-target-fixture.md) | **Proposed:** scenario-driven instrumented target fixture |
+| [0019](0019-dry-run-simulation-before-live-attacks.md) | Dry-run simulation before live attacks |

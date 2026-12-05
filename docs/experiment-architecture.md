@@ -84,7 +84,10 @@ Two execution modes over the same control plane (protocol §11):
   (EXP-R-003); waits are simulated by advancing `as_of`; all writes go to the
   dry-run namespace (EXP-R-004); stage outcomes are content-addressed by
   `(run_id, stage, object_id)` so interrupted runs resume without re-billing
-  LLM calls (EXP-R-017).
+  LLM calls (EXP-R-017). The fixture-level `agent simulate` harness and its
+  local journals are implemented ([ADR-0019](adr/0019-dry-run-simulation-before-live-attacks.md)),
+  but full ClickHouse window replay, multi-stage resume, and dry-run namespaces
+  remain planned.
 
 Both modes share the LLM routing rule (EXP-R-008, INV-3): defender calls go
 through LiteLLM at `:4000/v1` only; attacker-side external calls go through

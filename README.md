@@ -114,6 +114,7 @@ Default ports:
 | `make ch-init` / `ch-shell` | ClickHouse: init scripts, client |
 | `make load-rules` | load static rules into `alert_rules` |
 | `make observe` / `correlate` / `propose` | single-run agent modules |
+| `make simulate` / `simulate-batch` | dry-run model triage and repeated fixture-matrix metrics; no ClickHouse writes |
 | `make promote ID=<uuid>` | promote approved proposal into `alert_rules` |
 | `make serve` | scheduled agent loop (observer/correlator/rule-engine) |
 | `make dashboards` | regenerate Grafana dashboard JSONs (`scripts/gen_dashboards.py`) |
