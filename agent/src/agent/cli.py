@@ -8,17 +8,21 @@ Subcommands:
 * ``propose``         — Rule-Engine: generate rule_proposals via the host LiteLLM;
 * ``promote ID``      — promote an approved rule_proposal into alert_rules;
 * ``serve``           — run the scheduler (APScheduler) with all modules;
-* ``ui``              — run the operator Web UI (NiceGUI, local, remote infra).
+* ``ui``              — run the operator Web UI (NiceGUI, local, remote infra);
+* ``simulate``        — dry-run triage over a simulated-event JSON fixture.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
+import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from agent.config import settings
 from agent.db import get_asset_promoter, get_promoter, get_reader, get_writer
@@ -228,6 +232,84 @@ def cmd_ui(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_simulate(args: argparse.Namespace) -> int:
+    """Run model triage over a fixture without reading or writing ClickHouse."""
+    from agent.simulation import run_simulation
+
+    report, output_path = run_simulation(
+        Path(args.scenario),
+        Path(args.output_dir) if args.output_dir else None,
+        model=args.model or settings.agent_model,
+        base_url=settings.litellm_base_url,
+        api_key=settings.litellm_api_key,
+        max_tokens=args.max_tokens,
+        timeout=args.timeout,
+        disable_thinking=args.disable_thinking,
+    )
+    summary = {
+        "run_id": report["run_id"],
+        "status": report["status"],
+        "scoring": report.get("scoring"),
+        "validation_errors": report["validation_errors"],
+        "output": str(output_path) if output_path else None,
+    }
+    print(json.dumps(summary, ensure_ascii=False))
+    if report["status"] == "model_failed":
+        return 1
+    return 2 if report["status"] == "rejected" else 0
+
+
+def cmd_simulate_batch(args: argparse.Namespace) -> int:
+    """Run every fixture in a directory and persist a deterministic summary."""
+    from agent.simulation import run_simulation, summarize_reports
+
+    if args.repeat < 1:
+        logger.error("--repeat must be at least 1")
+        return 1
+    scenario_dir = Path(args.scenario_dir)
+    scenario_paths = sorted(scenario_dir.glob("*.json"))
+    if not scenario_paths:
+        logger.error("no simulation fixtures in %s", scenario_dir)
+        return 1
+    output_dir = Path(args.output_dir)
+    reports: list[dict[str, Any]] = []
+    for scenario_path in scenario_paths:
+        for repetition in range(1, args.repeat + 1):
+            report, _ = run_simulation(
+                scenario_path,
+                output_dir,
+                model=args.model or settings.agent_model,
+                base_url=settings.litellm_base_url,
+                api_key=settings.litellm_api_key,
+                max_tokens=args.max_tokens,
+                timeout=args.timeout,
+                disable_thinking=args.disable_thinking,
+            )
+            reports.append(report)
+            print(
+                json.dumps(
+                    {
+                        "run_id": report["run_id"],
+                        "repetition": repetition,
+                        "status": report["status"],
+                        "scoring": report.get("scoring"),
+                    }
+                ),
+                flush=True,
+            )
+    summary = summarize_reports(
+        reports, model=args.model or settings.agent_model, repetitions=args.repeat
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = output_dir / f"batch-{uuid.uuid4().hex}-summary.json"
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+    print(json.dumps({"summary": str(summary_path), "overall": summary["overall"]}))
+    statuses = {report["status"] for report in reports}
+    if "model_failed" in statuses:
+        return 1
+    return 2 if "rejected" in statuses else 0
+
+
 def cmd_serve(_args: argparse.Namespace) -> int:
     """APScheduler scheduler: observer / correlator / rule-engine by intervals."""
     from apscheduler.schedulers.blocking import BlockingScheduler
@@ -332,6 +414,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("serve", help="run scheduled agent")
     sub.add_parser("ui", help="run operator Web UI (local, remote infra)")
+
+    p_simulate = sub.add_parser("simulate", help="dry-run triage over simulated events")
+    p_simulate.add_argument("scenario", help="path to a simulation JSON fixture")
+    p_simulate.add_argument("--output-dir", help="gitignored directory for the run journal")
+    p_simulate.add_argument("--model", help="LiteLLM model ID (default: AGENT_MODEL)")
+    p_simulate.add_argument("--max-tokens", type=int, default=1024)
+    p_simulate.add_argument("--timeout", type=float, default=240.0)
+    p_simulate.add_argument(
+        "--keep-thinking", action="store_false", dest="disable_thinking", default=True
+    )
+
+    p_batch = sub.add_parser("simulate-batch", help="repeat all fixtures in a directory")
+    p_batch.add_argument("scenario_dir", help="directory containing simulation JSON fixtures")
+    p_batch.add_argument("--output-dir", default="artifacts/simulation")
+    p_batch.add_argument("--repeat", type=int, default=3)
+    p_batch.add_argument("--model", help="LiteLLM model ID (default: AGENT_MODEL)")
+    p_batch.add_argument("--max-tokens", type=int, default=1024)
+    p_batch.add_argument("--timeout", type=float, default=240.0)
+    p_batch.add_argument(
+        "--keep-thinking", action="store_false", dest="disable_thinking", default=True
+    )
     return parser
 
 
@@ -344,6 +447,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "approve-assets": cmd_approve_assets,
     "serve": cmd_serve,
     "ui": cmd_ui,
+    "simulate": cmd_simulate,
+    "simulate-batch": cmd_simulate_batch,
 }
 
 

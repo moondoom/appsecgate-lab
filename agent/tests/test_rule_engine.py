@@ -1,8 +1,13 @@
 """Rule-Engine tests: parsing the LLM JSON answer."""
 
 import json
+from typing import Any
 
-from agent.rule_engine import _extract_proposals
+import httpx
+import pytest
+
+from agent.config import settings
+from agent.rule_engine import _call_llm, _extract_proposals
 
 QUERY = "SELECT count() AS n FROM security_logs.assets WHERE asset_type = 'host'"
 
@@ -47,3 +52,33 @@ class TestExtractProposals:
 
     def test_non_list_proposals(self) -> None:
         assert _extract_proposals('{"proposals": "nope"}') == []
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_think"),
+    [("ollama/gemma4:q3-26b", False), ("external/model", None)],
+)
+def test_call_llm_controls_ollama_thinking(
+    monkeypatch: pytest.MonkeyPatch, model: str, expected_think: bool | None
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"proposals": []}'}}]},
+        )
+
+    transport = httpx.MockTransport(handler)
+    original_client = httpx.Client
+
+    def client_factory(timeout: float) -> httpx.Client:
+        return original_client(timeout=timeout, transport=transport)
+
+    monkeypatch.setattr("agent.rule_engine.httpx.Client", client_factory)
+    monkeypatch.setattr(settings, "agent_model", model)
+    monkeypatch.setattr(settings, "litellm_api_key", "test-only")
+    monkeypatch.setattr(settings, "rule_engine_disable_thinking", True)
+    assert _call_llm("test") == '{"proposals": []}'
+    assert captured.get("think") == expected_think

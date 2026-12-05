@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     observer_interval_sec: int = 300
     correlator_interval_sec: int = 60
     rule_engine_interval_sec: int = 3600
+    rule_engine_timeout_sec: float = 240.0
+    rule_engine_max_tokens: int = 4096
+    rule_engine_disable_thinking: bool = True
 
     # .env lives in the repository root; the Makefile runs the agent from the root,
     # but we also support running from agent/ («../.env»).

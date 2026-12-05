@@ -30,7 +30,6 @@ _PROPOSAL_COLUMNS = [
     "validation_log",
 ]
 
-_LLM_TIMEOUT_SEC = 60.0
 _MAX_PROPOSALS = 3
 
 _SYSTEM_PROMPT = """You are a Rule-Engine for a SIEM-like system on ClickHouse. \
@@ -101,10 +100,15 @@ def _call_llm(prompt: str) -> str:
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.3,
-        "max_tokens": 1200,
+        "max_tokens": settings.rule_engine_max_tokens,
     }
+    if settings.agent_model.startswith("ollama/") and settings.rule_engine_disable_thinking:
+        payload["think"] = False
     headers = {"Authorization": f"Bearer {settings.litellm_api_key}"}
-    with httpx.Client(timeout=_LLM_TIMEOUT_SEC) as client, rule_engine_llm_latency.time():
+    with (
+        httpx.Client(timeout=settings.rule_engine_timeout_sec) as client,
+        rule_engine_llm_latency.time(),
+    ):
         response = client.post(url, json=payload, headers=headers)
     response.raise_for_status()
     data = response.json()
