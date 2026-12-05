@@ -58,14 +58,14 @@ class TestExtractCandidates:
         rows = [
             _row(
                 user_id="cline",
-                requester_ip="10.0.0.5",
+                requester_ip="192.0.2.5",
                 user_agent="ai-sdk-openai-compatible/3.0.67",
                 tool_calls_count=7,
                 guardrails_count=3,
             )
         ]
         cand = extract_candidates(rows)[0]
-        assert cand.attributes["requester_ip"] == "10.0.0.5"
+        assert cand.attributes["requester_ip"] == "192.0.2.5"
         assert cand.attributes["user_agent"] == "ai-sdk-openai-compatible/3.0.67"
         assert cand.attributes["tool_calls_count"] == 7
         assert cand.attributes["guardrails_count"] == 3
