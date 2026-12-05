@@ -110,7 +110,12 @@ The ARTEX image builds only when absent or when `artex_force_build=true`.
 - **Detector initialization:** LiteLLM creates its source schema before the
   ClickHouse init scripts build derived views. Static rules are copied into
   and loaded inside `agent-observer`; the local `make load-rules` targets the
-  other laboratory and is not the range deployment path.
+  other laboratory and is not the range deployment path. Source sync triggers
+  an image rebuild before recreation; `.pytest_cache` and local environments
+  are excluded. `LITELLM_AGENT_KEY` is rendered from the active
+  `LITELLM_API_KEY` to prevent credential drift. Local Ollama Rule-Engine calls
+  use `think=false` by default because reasoning can otherwise exhaust the
+  output budget before producing JSON.
 - **Grafana/ClickHouse:** datasource authentication uses the dedicated Grafana
   ClickHouse account, not the default or agent account. Recreate dependent
   credentials and containers together after rotating secrets.

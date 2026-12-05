@@ -26,6 +26,18 @@ bifrost_attacker_model: "deepseek/deepseek-v4.1-flash"
 bifrost_attacker_input_rub_per_mtok: 26.07
 bifrost_attacker_output_rub_per_mtok: 100.25
 
+# Local attacker path: Bifrost -> detector LiteLLM -> Ollama on the model
+# host. Zero marginal cost per token, so local-attacker runs skip the RUB
+# budget concern (the vk keeps the external provider too).
+# No /v1 suffix: Bifrost appends the OpenAI path itself (as for provider1).
+bifrost_local_litellm_base_url: "http://{{ hostvars['lab-detector']['ansible_host'] }}:4000"
+bifrost_local_attacker_models:
+  - "ollama/gemma4:q3-26b"
+  - "ollama/glm-4.7-flash:latest"
+  - "ollama/qwen3.5:9b"
+  # Uncensored attacker candidate: aligned models refuse offensive tasks.
+  - "ollama/gemma4:uncensored-26b"
+
 # Minimal ufw policy: SSH from base-net only, bifrost port from
 # attacker-vlan via the router, everything else denied.
 egress_ufw_allowed_tcp:

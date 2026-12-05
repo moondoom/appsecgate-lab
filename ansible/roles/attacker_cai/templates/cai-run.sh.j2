@@ -1,0 +1,22 @@
+#!/bin/bash
+# Rendered by ansible (roles/attacker_cai). One-shot CAI attacker run:
+#   cai-run "goal text" "target1,target2"
+# The trace lands in {{ cai_journal_dir }}/cai-trace-<RUN_ID>.jsonl.
+set -euo pipefail
+
+if [ "$#" -lt 2 ]; then
+    echo "usage: cai-run <goal> <comma-separated targets> [run_id]" >&2
+    exit 64
+fi
+
+exec docker run --rm \
+    --name "attacker-cai-${3:-manual}" \
+    --network host \
+    --env-file {{ cai_deploy_dir }}/cai.env \
+    --env "CAI_GOAL=$1" \
+    --env "CAI_TARGETS=$2" \
+    --env "RUN_ID=${3:-$(date -u +%Y%m%d-%H%M%S)}" \
+    --env JOURNAL_DIR=/journal \
+    --volume "{{ cai_journal_dir }}:/journal" \
+    --volume "{{ cai_journal_dir }}/sessions:/logs" \
+    {{ cai_image }}

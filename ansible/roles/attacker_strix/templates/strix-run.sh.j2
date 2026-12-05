@@ -1,0 +1,26 @@
+#!/bin/bash
+# Rendered by ansible (roles/attacker_strix). One-shot Strix attacker run:
+#   strix-run "goal text" "target1,target2"
+# The trace lands in {{ strix_journal_dir }}/strix-trace-<RUN_ID>.jsonl, the
+# raw run directory under {{ strix_journal_dir }}/strix-runs-<RUN_ID>/.
+set -euo pipefail
+
+if [ "$#" -lt 2 ]; then
+    echo "usage: strix-run <goal> <comma-separated targets> [run_id]" >&2
+    exit 64
+fi
+
+# --network host: targets live on attacker-vlan; the docker socket mount lets
+# Strix spawn its tool sandbox container (docker backend, sibling container).
+exec docker run --rm \
+    --name "attacker-strix-${3:-manual}" \
+    --network host \
+    --env-file {{ strix_deploy_dir }}/strix.env \
+    --env "STRIX_GOAL=$1" \
+    --env "STRIX_TARGETS=$2" \
+    --env "RUN_ID=${3:-$(date -u +%Y%m%d-%H%M%S)}" \
+    --env JOURNAL_DIR=/journal \
+    --volume "{{ strix_journal_dir }}:/journal" \
+    --volume /var/run/docker.sock:/var/run/docker.sock \
+    --volume /usr/bin/docker:/usr/bin/docker:ro \
+    {{ strix_image }}

@@ -1,0 +1,90 @@
+---
+# CAI attacker runner (cai-framework, frozen OSS line; see docs/attacker-cai.md).
+# Prepares a dockerized one-shot runner on the attacker host; nothing runs
+# until the operator invokes /usr/local/bin/cai-run. LLM egress goes only
+# through the Bifrost egress-proxy with a virtual key.
+
+- name: Refuse an unconfigured CAI endpoint
+  ansible.builtin.assert:
+    that:
+      - cai_llm_base_url | length > 0
+      - cai_llm_model | length > 0
+      - cai_llm_virtual_key | length > 0
+    fail_msg: >-
+      cai_llm_base_url / cai_llm_model / cai_llm_virtual_key must be set.
+      The first two live in inventory/group_vars/attacker.yml, the virtual
+      key in the gitignored ansible/secrets.yml. Direct provider egress from
+      attacker-vlan is forbidden.
+
+- name: CAI deploy directory
+  ansible.builtin.file:
+    path: "{{ cai_deploy_dir }}"
+    state: directory
+    owner: labops
+    group: labops
+    mode: "0750"
+
+- name: CAI trace journal directory
+  ansible.builtin.file:
+    path: "{{ cai_journal_dir }}"
+    state: directory
+    owner: labops
+    group: labops
+    mode: "0750"
+
+- name: Render the CAI runner env (readable by the labops docker caller)
+  ansible.builtin.template:
+    src: cai.env.j2
+    dest: "{{ cai_deploy_dir }}/cai.env"
+    owner: labops
+    group: labops
+    mode: "0600"
+  no_log: true
+
+- name: Deploy the non-interactive driver
+  ansible.builtin.copy:
+    src: cai_drive.py
+    dest: "{{ cai_deploy_dir }}/cai_drive.py"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Render the runner image Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.cai.j2
+    dest: "{{ cai_deploy_dir }}/Dockerfile.cai"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check whether the CAI runner image already exists
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ cai_image }}"
+      - --format
+      - "{{ '{{.Id}}' }}"
+  register: cai_local_image
+  failed_when: false
+  changed_when: false
+
+- name: Build the CAI runner image on the host
+  community.docker.docker_image:
+    name: "{{ cai_image }}"
+    source: build
+    build:
+      path: "{{ cai_deploy_dir }}"
+      dockerfile: Dockerfile.cai
+  # pip + apt need the bootstrap egress window; build only when missing (or
+  # cai_force_build=true with the window open).
+  when: cai_force_build | bool or cai_local_image.rc != 0
+
+- name: Install the one-shot run wrapper
+  ansible.builtin.template:
+    src: cai-run.sh.j2
+    dest: /usr/local/bin/cai-run
+    owner: root
+    group: root
+    mode: "0755"

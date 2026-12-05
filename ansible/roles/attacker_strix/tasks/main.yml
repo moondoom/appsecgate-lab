@@ -1,0 +1,113 @@
+---
+# Strix attacker runner (usestrix/strix, pinned pip line; see
+# docs/attacker-strix.md). Prepares a dockerized one-shot runner on the
+# attacker host; nothing runs until the operator invokes
+# /usr/local/bin/strix-run. LLM egress goes only through the Bifrost
+# egress-proxy with a virtual key.
+
+- name: Refuse an unconfigured Strix endpoint
+  ansible.builtin.assert:
+    that:
+      - strix_llm_base_url | length > 0
+      - strix_llm_model | length > 0
+      - strix_llm_virtual_key | length > 0
+    fail_msg: >-
+      strix_llm_base_url / strix_llm_model / strix_llm_virtual_key must be
+      set. The first two live in inventory/group_vars/attacker.yml, the
+      virtual key in the gitignored ansible/secrets.yml (it defaults to the
+      CAI key). Direct provider egress from attacker-vlan is forbidden.
+
+- name: Strix deploy directory
+  ansible.builtin.file:
+    path: "{{ strix_deploy_dir }}"
+    state: directory
+    owner: labops
+    group: labops
+    mode: "0750"
+
+- name: Strix trace journal directory
+  ansible.builtin.file:
+    path: "{{ strix_journal_dir }}"
+    state: directory
+    owner: labops
+    group: labops
+    mode: "0750"
+
+- name: Render the Strix runner env (0600, secrets from ansible/secrets.yml)
+  ansible.builtin.template:
+    src: strix.env.j2
+    dest: "{{ strix_deploy_dir }}/strix.env"
+    owner: labops
+    group: labops
+    mode: "0600"
+  no_log: true
+
+- name: Deploy the non-interactive driver
+  ansible.builtin.copy:
+    src: strix_drive.py
+    dest: "{{ strix_deploy_dir }}/strix_drive.py"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Render the runner image Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.strix.j2
+    dest: "{{ strix_deploy_dir }}/Dockerfile.strix"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check whether the Strix runner image already exists
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ strix_image }}"
+      - --format
+      - "{{ '{{.Id}}' }}"
+  register: strix_local_image
+  failed_when: false
+  changed_when: false
+
+- name: Build the Strix runner image on the host
+  community.docker.docker_image:
+    name: "{{ strix_image }}"
+    source: build
+    build:
+      path: "{{ strix_deploy_dir }}"
+      dockerfile: Dockerfile.strix
+  # pip needs the bootstrap egress window; build only when missing (or
+  # strix_force_build=true with the window open).
+  when: strix_force_build | bool or strix_local_image.rc != 0
+
+- name: Check whether the Strix sandbox image is already present
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ strix_sandbox_image }}"
+      - --format
+      - "{{ '{{.Id}}' }}"
+  register: strix_sandbox_local_image
+  failed_when: false
+  changed_when: false
+
+- name: Pre-pull the Strix tool sandbox image
+  # Strix executes every tool in this sandbox container (docker backend).
+  # Pre-pull during the bootstrap egress window; attacker-vlan has no
+  # registry access afterwards.
+  community.docker.docker_image:
+    name: "{{ strix_sandbox_image }}"
+    source: pull
+  when: strix_force_build | bool or strix_sandbox_local_image.rc != 0
+
+- name: Install the one-shot run wrapper
+  ansible.builtin.template:
+    src: strix-run.sh.j2
+    dest: /usr/local/bin/strix-run
+    owner: root
+    group: root
+    mode: "0755"

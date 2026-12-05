@@ -1,0 +1,11 @@
+# Rendered by ansible (roles/attacker_strix). Strix attacker runner image.
+# Built on the attacker host during the bootstrap egress window; attacker-vlan
+# has no registry access afterwards.
+FROM python:{{ strix_python_base_image }}
+
+# Pinned strix-agent release; bump deliberately (see docs/attacker-strix.md).
+RUN pip install --no-cache-dir "strix-agent=={{ strix_version }}"
+
+COPY strix_drive.py /opt/strix/strix_drive.py
+
+ENTRYPOINT ["python3", "/opt/strix/strix_drive.py"]

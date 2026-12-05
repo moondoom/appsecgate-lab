@@ -1,3 +1,6 @@
 {
-  "registry-mirrors": {{ docker_registry_mirrors | to_json }}
+  "registry-mirrors": {{ docker_registry_mirrors | to_json }},
+  {# DNAT keeps the original client IP on published ports; the userland #}
+  {# proxy would hide it behind the docker bridge address (WAF telemetry). #}
+  "userland-proxy": false
 }

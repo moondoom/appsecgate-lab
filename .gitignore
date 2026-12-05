@@ -62,3 +62,6 @@ Thumbs.db
 
 # Last ARTEX run id (range-run-new/range-run-end)
 .range-run-id
+
+# Local experiment journals and model responses
+/artifacts/

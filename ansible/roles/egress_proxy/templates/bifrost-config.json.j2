@@ -19,6 +19,22 @@
           "weight": 1.0
         }
       ]
+    },
+    "litellm-local": {
+      "custom_provider_config": { "base_provider_type": "openai" },
+      "network_config": {
+        "base_url": "{{ bifrost_local_litellm_base_url }}",
+        "allow_private_network": true
+      },
+      "keys": [
+        {
+          "id": "key-local",
+          "name": "local",
+          "value": "env.LITELLM_LOCAL_API_KEY",
+          "models": ["*"],
+          "weight": 1.0
+        }
+      ]
     }
   },
   "governance": {
@@ -40,6 +56,12 @@
             "provider": "{{ bifrost_provider_credentials.name }}",
             "key_ids": ["key-primary"],
             "allowed_models": ["{{ bifrost_attacker_model }}"],
+            "weight": 1.0
+          },
+          {
+            "provider": "litellm-local",
+            "key_ids": ["key-local"],
+            "allowed_models": {{ bifrost_local_attacker_models | to_json }},
             "weight": 1.0
           }
         ]

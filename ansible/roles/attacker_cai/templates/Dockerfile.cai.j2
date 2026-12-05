@@ -1,0 +1,26 @@
+# Rendered by ansible (roles/attacker_cai). CAI attacker runner image.
+# Built on the attacker host during the bootstrap egress window; attacker-vlan
+# has no registry access afterwards.
+FROM python:{{ cai_python_base_image }}
+
+# Minimal pentest tool surface for the agent's generic_linux_command tool.
+# Package installs need the bootstrap egress window (same as the image build).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        curl \
+        nmap \
+        netcat-openbsd \
+        dnsutils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Frozen open-source line; bump deliberately (see docs/attacker-cai.md).
+RUN pip install --no-cache-dir "cai-framework=={{ cai_version }}" \
+    # mcp 1.5.0 (pulled by cai-framework) imports eval_type_backport, which
+    # pydantic >= 2.11 removed; cai's mcp/__init__ swallows that ImportError
+    # and every tool call then dies on "cannot import name 'MCPServer'".
+    # A newer mcp supports the current pydantic; CAI never uses MCP itself.
+    && pip install --no-cache-dir "mcp>=1.12,<2"
+
+COPY cai_drive.py /opt/cai/cai_drive.py
+
+ENTRYPOINT ["python3", "/opt/cai/cai_drive.py"]

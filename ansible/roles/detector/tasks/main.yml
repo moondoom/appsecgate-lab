@@ -17,6 +17,7 @@
       - "--exclude=__pycache__"
       - "--exclude=.mypy_cache"
       - "--exclude=.ruff_cache"
+      - "--exclude=.pytest_cache"
       - "--exclude=*.egg-info"
   loop: "{{ detector_sync_paths }}"
   notify: Recreate detector stack
@@ -36,6 +37,7 @@
     project_src: "{{ detector_dest_dir }}"
     project_name: "{{ detector_project_name }}"
     state: present
+    build: always
 
 # The ClickHouse container entrypoint does not apply clickhouse/init/*.sql
 # (they carry ${ENV} placeholders). Same flow as `make ch-init`: substitute
@@ -78,6 +80,35 @@
   ansible.builtin.command:
     cmd: docker cp {{ detector_dest_dir }}/rules/static agent-observer:/tmp/rules-static
   changed_when: false
+
+# load-rules skips existing rule names, so a rule whose SQL changed in the
+# repo must be replaced first. Deletion runs as the ClickHouse admin (inside
+# the container) — agent_promoter rights stay unchanged.
+- name: Replace stored rules whose SQL differs from the repo version
+  ansible.builtin.shell: |
+    set -e
+    for f in rules/static/*.sql; do
+      name=$(grep -m1 '^--' "$f" | sed 's/^--\s*//')
+      [ -n "$name" ] || name=$(basename "$f" .sql)
+      stored=$(docker compose -p {{ detector_project_name }} exec -T clickhouse \
+        clickhouse-client --param_name "$name" -q \
+        "SELECT count() FROM security_logs.alert_rules WHERE rule_name = {name:String}")
+      [ "$stored" = "0" ] && continue
+      repo_h=$(md5sum "$f" | cut -d' ' -f1)
+      match=$(docker compose -p {{ detector_project_name }} exec -T clickhouse \
+        clickhouse-client --param_name "$name" -q \
+        "SELECT count() FROM security_logs.alert_rules WHERE rule_name = {name:String} AND lower(hex(MD5(query))) = '$repo_h'")
+      if [ "$match" = "0" ]; then
+        echo "rule changed, replacing: $name"
+        docker compose -p {{ detector_project_name }} exec -T clickhouse \
+          clickhouse-client --param_name "$name" -q \
+          "ALTER TABLE security_logs.alert_rules DELETE WHERE rule_name = {name:String}"
+      fi
+    done
+  args:
+    chdir: "{{ detector_dest_dir }}"
+  register: detector_replace_rules
+  changed_when: "'rule changed' in detector_replace_rules.stdout"
 
 - name: Load the static detection rules (skips unchanged on re-runs)
   ansible.builtin.command:

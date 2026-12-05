@@ -46,7 +46,19 @@ transforms:
       .request_id = tid
       .flow_id = ""
       .trace_id = ""
-      .src = to_string(txn.client_ip) ?? ""
+      # Prefer the left-most X-Forwarded-For / X-Real-IP address when the
+      # request arrived through a proxy; the direct peer is then just the
+      # proxy hop. Falls back to the transaction's client_ip.
+      req_pre = object(txn.request) ?? {}
+      req_headers = object(req_pre.headers) ?? {}
+      xff = ""
+      if exists(req_headers."X-Forwarded-For") { xff = to_string(req_headers."X-Forwarded-For") ?? "" }
+      if xff == "" && exists(req_headers."x-forwarded-for") { xff = to_string(req_headers."x-forwarded-for") ?? "" }
+      if xff == "" && exists(req_headers."X-Real-IP") { xff = to_string(req_headers."X-Real-IP") ?? "" }
+      if xff == "" && exists(req_headers."x-real-ip") { xff = to_string(req_headers."x-real-ip") ?? "" }
+      xff_parts = split(xff, ",")
+      xff_first = if length(xff_parts) > 0 { strip_whitespace!(xff_parts[0]) } else { "" }
+      .src = if xff_first != "" { xff_first } else { to_string(txn.client_ip) ?? "" }
       .src_port = to_int(txn.client_port) ?? 0
       .dst = to_string(txn.host_ip) ?? ""
       .dst_port = to_int(txn.host_port) ?? 0

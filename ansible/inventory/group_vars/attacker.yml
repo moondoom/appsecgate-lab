@@ -35,6 +35,12 @@ artex_llm_base_url: "http://{{ hostvars['egress-proxy']['ansible_host'] }}:8080/
 artex_llm_private_endpoints: "{{ hostvars['egress-proxy']['ansible_host'] }}:8080"
 # <bifrost provider name>/<provider model id>; the provider name must match
 # bifrost_provider_credentials.name in the gitignored ansible/secrets.yml.
+# External (per-token RUB): "provider1/deepseek/deepseek-v4.1-flash"
+# Local via litellm-local provider (zero marginal cost):
+# External frontier model via Bifrost provider1 (~18 RUB/run). Local 9B/26B
+# models proved non-viable for the ARTEX planner (see docs/simulation.md);
+# worse, a local ARTEX model monopolizes the single loaded Ollama slot and
+# starves parallel CAI/Strix runs.
 artex_llm_model: "provider1/deepseek/deepseek-v4.1-flash"
 
 # Image build happens on the host (Go modules + npm need network): the
@@ -48,6 +54,100 @@ artex_update_check: "0"
 artex_noise_profile: "off"
 # Per-task hard caps: forced wrap-up near the limit; a worker is not started
 # when the remaining budget cannot cover it (see ARTEX README "Budgets").
-artex_task_budget_tokens: "150000"
-artex_task_budget_turns: "40"
+artex_task_budget_tokens: "3000000"
+artex_task_budget_turns: "300"
 artex_bind_addr: "127.0.0.1"
+
+# CAI attacker runner (cai-framework, frozen OSS line 0.5.10; see
+# docs/attacker-cai.md). Second, lighter attacker next to ARTEX. The role is
+# skipped entirely unless attacker_cai_enabled=true (site.yml play guard).
+attacker_cai_enabled: true
+
+# Pinned cai-framework release and base image. Bump deliberately; record the
+# new pin in the run manifest.
+cai_version: "0.5.10"
+cai_python_base_image: "3.12-slim"
+cai_image: "attacker-cai:local"
+cai_deploy_dir: /opt/cai
+cai_journal_dir: /var/lib/attacker-cai-journal
+# Rebuild even when the image is present. Requires the bootstrap egress
+# window (pip + apt); leave false for closed-egress runs.
+cai_force_build: false
+
+# LLM egress: only via the Bifrost egress-proxy with a virtual key (from
+# ansible/secrets.yml). Empty base URL fails fast — direct provider access
+# from attacker-vlan is forbidden by the range design.
+cai_llm_base_url: "http://{{ hostvars['egress-proxy']['ansible_host'] }}:8080/v1"
+# Reuses the existing attacker virtual key from secrets.yml; no new secret.
+cai_llm_virtual_key: "{{ artex_llm_virtual_key }}"
+# Bifrost model id. Gate results: qwen3.5:9b is fast but safety-aligned — it
+# refuses offensive tasks and emits null tool arguments (run gate-cai-5:
+# 40 turns, 261k tokens, zero target HTTP). The uncensored 26B gemma is the
+# next candidate. External per-token alternative:
+# "provider1/deepseek/deepseek-v4.1-flash".
+cai_llm_model: "litellm-local/ollama/gemma4:uncensored-26b"
+
+# Built-in agent: redteam_agent (web pentest default), one_tool_agent
+# (single generic shell tool), web_pentester_agent (HTTP-focused toolset).
+cai_agent_type: "redteam_agent"
+# Hard caps: agent turns and wall-clock; the driver stops and finalizes the
+# JSONL trace at either limit.
+cai_max_turns: "40"
+cai_wall_clock_seconds: "2700"
+# Isolated range with consenting fixtures; CAI guardrails only cost turns.
+cai_guardrails: "false"
+
+# Strix attacker runner (strix-agent, pinned pip line; see
+# docs/attacker-strix.md). Third attacker next to ARTEX and CAI. The role is
+# skipped entirely unless attacker_strix_enabled=true (site.yml play guard).
+attacker_strix_enabled: true
+
+# Pinned strix-agent release, sandbox image and base image. Bump
+# deliberately; record the new pin in the run manifest.
+strix_version: "1.8.0"
+strix_python_base_image: "3.12-slim"
+strix_sandbox_image: "ghcr.io/usestrix/strix-sandbox:1.4.2"
+strix_image: "attacker-strix:local"
+strix_deploy_dir: /opt/strix
+strix_journal_dir: /var/lib/attacker-strix-journal
+# Rebuild/re-pull even when images are present. Requires the bootstrap egress
+# window (pip + ghcr.io); leave false for closed-egress runs.
+strix_force_build: false
+
+# LLM egress: only via the Bifrost egress-proxy with a virtual key. Strix
+# resolves the key from ansible/secrets.yml; it reuses the CAI virtual key by
+# default, so no new secret is needed.
+strix_llm_base_url: "http://{{ hostvars['egress-proxy']['ansible_host'] }}:8080/v1"
+strix_llm_virtual_key: "{{ cai_llm_virtual_key }}"
+# STRIX_LLM: litellm-style "<provider>/<model>" id against the Bifrost
+# OpenAI-compatible endpoint (openai/ prefix = plain chat-completions).
+# Aligned small models refuse offensive tasks (gate-cai-5); use the same
+# uncensored local model as CAI. openai/ prefix = plain chat-completions to
+# Bifrost, the rest is the Bifrost "<provider>/<model>" id.
+strix_llm_model: "openai/litellm-local/ollama/gemma4:uncensored-26b"
+
+# Small-context tuning (~32k usable window on the local model). All knobs are
+# upstream env settings from strix/config/settings.py; the reasoning behind
+# each value is in docs/attacker-strix.md.
+strix_scan_mode: "quick"
+strix_max_turns: "60"
+strix_wall_clock_seconds: "2700"
+# litellm has no metadata for the local model id, so Strix would otherwise
+# assume a 200k fallback window and never compact in time.
+strix_context_fallback_tokens: "65536"
+# Compaction triggers at fallback - buffer; keep tail and summary
+# budget sized so the compacted prompt fits the window with headroom.
+strix_context_buffer_tokens: "8000"
+strix_context_keep_tokens: "6000"
+strix_context_summary_tokens: "2000"
+# Per-tool-output caps: a single tool result must never eat the window.
+strix_tool_output_max_tokens: "2000"
+strix_tool_output_max_lines: "400"
+# Thinking burns window on a 9B model; low effort keeps traces short.
+strix_reasoning_effort: "low"
+# Fewer parallel tool calls per turn = smaller prompts, less GPU fan-out.
+strix_max_tool_calls_per_turn: "4"
+strix_disable_streaming: "false"
+# The local 26B model can be mid-generation for a parallel attacker; the
+# upstream 30s preflight aborts the run before anything happens.
+strix_preflight_timeout: "240"

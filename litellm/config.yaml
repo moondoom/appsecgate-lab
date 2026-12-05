@@ -9,7 +9,7 @@
 model_list:
   - model_name: "ollama/glm-4.7-flash:latest"
     litellm_params:
-      model: "ollama/glm-4.7-flash:latest"
+      model: "ollama/hf.co/unsloth/GLM-4.7-Flash-GGUF:UD-Q3_K_XL"
       api_base: "os.environ/OLLAMA_API_BASE"
       supports_function_calling: true
       num_ctx: 32768
@@ -55,10 +55,37 @@ model_list:
     model_info:
       input_cost_per_token: 0.0000001
       output_cost_per_token: 0.0000002
+
+  # Small attacker candidate: fits the 16 GB GPU with a large KV budget,
+  # so ARTEX-scale prompts prefill fast enough to stay under timeouts.
+  - model_name: "ollama/qwen3.5:9b"
+    litellm_params:
+      model: "ollama/qwen3.5:9b"
+      api_base: "os.environ/OLLAMA_API_BASE"
+      supports_function_calling: true
+      num_ctx: 65536
+    model_info:
+      input_cost_per_token: 0.0000001
+      output_cost_per_token: 0.0000002
       max_tokens: 131072
       max_input_tokens: 122880
       max_output_tokens: 8192
 
+  # Uncensored attacker candidate: base-aligned models (qwen3.5:9b) refuse
+  # offensive-security tasks and emit null tool arguments, so CAI loops
+  # without ever touching the targets.
+  - model_name: "ollama/gemma4:uncensored-26b"
+    litellm_params:
+      model: "ollama/hf.co/llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF:Q3_K_M"
+      api_base: "os.environ/OLLAMA_API_BASE"
+      supports_function_calling: true
+      num_ctx: 65536
+    model_info:
+      input_cost_per_token: 0.0000001
+      output_cost_per_token: 0.0000002
+      max_tokens: 65536
+      max_input_tokens: 57344
+      max_output_tokens: 8192
 
   - model_name: "p/deepseek-v4-flash"
     litellm_params:
@@ -102,6 +129,9 @@ litellm_settings:
   # /metrics без auth — Prometheus скрейпит без ключа (с v1.85.0 по умолчанию требует ключ)
   require_auth_for_metrics_endpoint: false
   store_prompts_in_spend_logs: true
+  # Agent frameworks (Strix) send params ollama does not support
+  # (parallel_tool_calls etc.); drop them instead of failing the request.
+  drop_params: true
 
 general_settings:
   otel: true

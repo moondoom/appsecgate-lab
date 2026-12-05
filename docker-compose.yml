@@ -198,6 +198,9 @@ services:
       OBSERVER_INTERVAL_SEC: "300"
       CORRELATOR_INTERVAL_SEC: "60"
       RULE_ENGINE_INTERVAL_SEC: "3600"
+      RULE_ENGINE_TIMEOUT_SEC: ${RULE_ENGINE_TIMEOUT_SEC:-240}
+      RULE_ENGINE_MAX_TOKENS: ${RULE_ENGINE_MAX_TOKENS:-4096}
+      RULE_ENGINE_DISABLE_THINKING: ${RULE_ENGINE_DISABLE_THINKING:-true}
     networks: [llm-net]
     depends_on:
       clickhouse: { condition: service_healthy }

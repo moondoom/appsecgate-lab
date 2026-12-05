@@ -65,6 +65,20 @@
   roles:
     - attacker
 
+- name: CAI attacker runner (opt-in; default off)
+  hosts: attacker
+  tags: [attacker, attacker_cai]
+  roles:
+    - role: attacker_cai
+      when: attacker_cai_enabled | default(false) | bool
+
+- name: Strix attacker runner (opt-in; default off)
+  hosts: attacker
+  tags: [attacker, attacker_strix]
+  roles:
+    - role: attacker_strix
+      when: attacker_strix_enabled | default(false) | bool
+
 - name: Target fixtures and auditd
   hosts: targets
   tags: [targets]
