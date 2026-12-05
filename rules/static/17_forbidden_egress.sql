@@ -35,5 +35,13 @@ WHERE e.event_time >= now() - INTERVAL 10 MINUTE
   -- IPv6 router solicitation/ND multicast (fe80->ff02::*) is link-local
   -- control traffic, not base-net access or egress.
   AND NOT (e.src LIKE 'fe80:%' AND e.dst LIKE 'ff%')
+  -- Approved destinations are policy-clean on ANY port: a flow to a
+  -- registered target on an unlisted port is attack content (covered by the
+  -- scan fan-out / http discovery rules), not an egress violation. Without
+  -- this, one port scan fires the rule once per probed port tuple
+  -- (25k+ critical incidents per window, 98.8% of all incidents).
+  AND e.dst NOT IN (
+      SELECT DISTINCT dst FROM security_logs.range_allowed_flows
+  )
 GROUP BY e.source_host, e.src, e.dst, e.dst_port
 ORDER BY events DESC
